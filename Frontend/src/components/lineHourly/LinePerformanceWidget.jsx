@@ -4,10 +4,10 @@ import { downloadCSV } from "./widgetUtils";
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const LINE_TARGET_UPH = {
-  Freezer: 95,
-  Chocolate: 60,
-  "Visi Cooler": 85,
-  SUS: 14,
+  Freezer: 75,
+  Chocolate: 80,
+  "Visi Cooler": 80,
+  SUS: 15,
 };
 
 const LINE_HEADERS = [
