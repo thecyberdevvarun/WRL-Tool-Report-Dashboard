@@ -35,7 +35,9 @@ export const evaluateShiftAlerts = async (pool3, report) => {
   const breaches = [];
   const { oee, lossMins, accepted, rejected } = report.totals;
 
-  if (oee < oeeThreshold) {
+  // oee is null when it can't be computed (e.g. no part with a Standard CT)
+  // — that's not a low OEE, so it must not raise an alert (null < n is true in JS).
+  if (oee != null && oee < oeeThreshold) {
     breaches.push({ type: "LowOEE", metricValue: oee, thresholdValue: oeeThreshold });
   }
 

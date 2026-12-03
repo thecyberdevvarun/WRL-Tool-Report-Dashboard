@@ -10,9 +10,9 @@ import {
 import DateTimePicker from "../../../components/ui/DateTimePicker";
 import toast from "react-hot-toast";
 import axios from "axios";
-import { mapDbRecord } from "../../../utils/mapDbRecord.js";
+import { mapWithAbsTimes, selectWindowRecords, datesInRange } from "../../../utils/partProcessMetrics.js";
 import { PART_PROCESS_API } from "../../../utils/factoryOsClient";
-import { componentQtyFromMachine, parseDurSecs } from "../../../utils/productionLogic.js";
+import { componentQtyFromMachine, isPlaceholderStroke } from "../../../utils/productionLogic.js";
 import { selectMaterials, getMaterialByModel, extractSapCode, selectShifts, getShiftWindow, toMins } from "../../../redux/slices/masterConfigSlice";
 import { exportSectionsToExcel, exportMultiSectionPDF } from "../../../utils/reportExport.js";
 
@@ -25,17 +25,6 @@ const fmtYMD = (d) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate
 
 const todayStr   = () => fmtYMD(new Date());
 const offsetDate = (days) => { const d = new Date(); d.setDate(d.getDate()+days); return fmtYMD(d); };
-
-const todSecs = (t) => {
-  if (!t) return null;
-  const s = String(t);
-  let tp = s;
-  if (s.includes("T")) tp = s.split("T")[1];
-  else if (s.length > 10 && s.includes(" ")) tp = s.split(" ")[1];
-  const [h, m, sec] = tp.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return null;
-  return h * 3600 + m * 60 + (sec || 0);
-};
 
 const Spinner = ({ cls = "w-4 h-4" }) => <Loader2 className={`animate-spin ${cls}`} />;
 
@@ -75,49 +64,21 @@ const PartProcessQualityReport = () => {
 
     setLoadFn(true); setRecords([]); setRawRecords([]);
     try {
-      const dayStartSec = configShifts.length
-        ? Math.min(...configShifts.map((s) => toMins(s.startTime))) * 60
-        : 0;
-
-      // EventDate in the DB is a plain calendar-date tag, not shift-adjusted
-      // — an overnight shift's post-midnight tail is stored under the NEXT
-      // calendar date. Query the raw calendar span of [startMs, endMs), not
-      // a production-day-shifted range, or that tail's EventDate never gets
-      // queried and silently drops.
-      const dates = [];
-      const cur  = new Date(startMs);      cur.setHours(0, 0, 0, 0);
-      const last = new Date(endMs - 1000); last.setHours(0, 0, 0, 0);
-      while (cur <= last) { dates.push(fmtYMD(cur)); cur.setDate(cur.getDate() + 1); }
+      // Shared window rule (utils/partProcessMetrics.js), same as the
+      // Production Report: EventDate + StartTime, records starting in
+      // [startMs, endMs), placeholder "strokes" dropped. (This page used to
+      // push every event before 08:00 a day forward.)
+      const dates = datesInRange(startMs, endMs);
 
       const res = await axios.get(`${PART_PROCESS_API}/records-range`, {
         params: { startDate: dates[0], endDate: dates[dates.length - 1] },
         withCredentials: true,
       });
       const allRows = res.data?.data ?? [];
+      const allRaw = allRows.map((r) => ({ _fetchDate: String(r.EventDate).slice(0, 10), ...r }));
 
-      const allMapped = [];
-      const allRaw    = [];
-      for (const date of dates) {
-        const raw = allRows.filter(r => String(r.EventDate).slice(0, 10) === date);
-        raw.forEach(r => allRaw.push({ _fetchDate: date, ...r }));
-
-        const midnight = new Date(date + "T00:00:00").getTime();
-        const mapped = raw.map((r, i) => ({ ...mapDbRecord(r, i), eventDate: date })).map((r) => {
-          const tod   = todSecs(r.startTime);
-          const absMs = tod === null ? null : midnight + (tod < dayStartSec ? 86400000 : 0) + tod * 1000;
-          return { ...r, _absMs: absMs };
-        });
-        allMapped.push(...mapped);
-      }
-
-      const filtered = allMapped
-        .filter(r =>
-          r._absMs !== null &&
-          r._absMs >= startMs &&
-          r._absMs < endMs &&
-          parseDurSecs(r.duration) <= 86400,
-        )
-        .sort((a, b) => a._absMs - b._absMs);
+      const filtered = selectWindowRecords(mapWithAbsTimes(allRows), startMs, endMs, configShifts)
+        .filter((r) => !isPlaceholderStroke(r));
 
       setRecords(filtered);
       setRawRecords(allRaw);

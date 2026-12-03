@@ -253,7 +253,9 @@ export const getFinalHPSUSModelBreakdown = tryCatch(async (req, res) => {
 /** Post Foaming Grp A (stations 1220003) */
 export const getPostHPGrpAModelBreakdown = tryCatch(async (req, res) => {
   const { StartTime, EndTime } = req.query;
-  const query = buildModelBreakdownQuery([1220003]);
+  const query = buildModelBreakdownQuery([1220003,1230007],
+    "AND b.Remark = 12301",
+  );
   try {
     const data = await runTimeQuery(query, StartTime, EndTime);
     res.status(200).json({
@@ -272,7 +274,10 @@ export const getPostHPGrpAModelBreakdown = tryCatch(async (req, res) => {
 /** Post Foaming Grp B (stations 1220004) */
 export const getPostHPGrpBModelBreakdown = tryCatch(async (req, res) => {
   const { StartTime, EndTime } = req.query;
-  const query = buildModelBreakdownQuery([1220004]);
+  const query = buildModelBreakdownQuery(
+    [1220004,1230007],
+    "AND b.Remark = 12302",
+  );
   try {
     const data = await runTimeQuery(query, StartTime, EndTime);
     res.status(200).json({

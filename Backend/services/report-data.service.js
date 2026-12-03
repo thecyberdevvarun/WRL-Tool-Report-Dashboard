@@ -8,9 +8,10 @@
  * is for the raw sortable numbers, not static chart images.
  */
 import {
-  mapDbRecord, enrichRecords, detectChangeovers, changeoverStats, parseDurSecs,
-  getMaterialByModel,
+  enrichRecords, detectChangeovers, changeoverStats, parseDurSecs,
+  getMaterialByModel, isPlaceholderStroke, mergedStateMins, mergedDurationMins,
 } from "../utils/production-logic.js";
+import { selectShiftWindowRecords } from "./shift-report.service.js";
 
 const MATERIAL_SELECT = `
   SELECT
@@ -29,17 +30,21 @@ const toMins = (hhmm) => {
 // ── Shared raw fetch — events, materials, downtime log for one shift occurrence ──
 export const fetchShiftRawData = async (pool, shift, dateStr) => {
   const [eventsRes, materialsRes, dtLogRes, shiftsRes] = await Promise.all([
-    pool.request().input("date", dateStr).input("shiftName", shift.shiftName).query(`
+    // This day + the next, every ShiftName — narrowed to the shift's time
+    // window below (same rule as the Production Report attachment and the
+    // report pages).
+    pool.request().input("date", dateStr).query(`
       SELECT EventId, EventDate, ShiftName, EventType, Barcode, StartTime, EndTime, Duration, PartsQty, PartsQuality
-      FROM PartProcessEvents WHERE EventDate = @date AND ShiftName = @shiftName AND Status = 1 ORDER BY StartTime ASC`),
+      FROM PartProcessEvents
+      WHERE EventDate BETWEEN @date AND DATEADD(day, 1, CAST(@date AS date)) AND Status = 1`),
     pool.request().query(MATERIAL_SELECT),
     pool.request().input("date", dateStr).input("shiftName", shift.shiftName).query(`
       SELECT Id, SrNo, EventId, ShiftName, EventDate, StartTime, EndTime, Duration, Model, FromModel,
              IsChangeover, ReasonCode, ReasonName, Category, Planned, Remarks, LoggedAt
       FROM PartProcessDowntimeLog WHERE EventDate = @date AND ShiftName = @shiftName ORDER BY LoggedAt DESC`),
-    pool.request().input("shiftName", shift.shiftName).query(`
-      SELECT TOP 1 StartTime, EndTime, BreakStart, BreakEnd
-      FROM ShiftConfigs WHERE ShiftName = @shiftName AND Status = 1`),
+    pool.request().query(`
+      SELECT ShiftName, StartTime, EndTime, BreakStart, BreakEnd
+      FROM ShiftConfigs WHERE Status = 1`),
   ]);
 
   // Resolves the shift's actual start time and configured lunch/dinner
@@ -47,14 +52,20 @@ export const fetchShiftRawData = async (pool, shift, dateStr) => {
   // guessing (which can misfire and inflate a total by a spurious ~24h),
   // and a changeover spanning the break gets that span netted out instead
   // of double-counted as overrun.
-  const shiftConfig = shiftsRes.recordset[0] || null;
+  const shiftConfig = shiftsRes.recordset.find((s) => s.ShiftName === shift.shiftName) || null;
+  const realShiftNames = shiftsRes.recordset.map((s) => s.ShiftName);
   const shiftStartMins = shiftConfig?.StartTime ? toMins(shiftConfig.StartTime) : null;
   const breakWindowMins = shiftConfig?.BreakStart && shiftConfig?.BreakEnd
     ? { start: toMins(shiftConfig.BreakStart), end: toMins(shiftConfig.BreakEnd) }
     : null;
 
   return {
-    records: eventsRes.recordset.map(mapDbRecord),
+    // Shift window (clipped at the edges), placeholder "strokes" dropped.
+    records: shiftConfig
+      ? selectShiftWindowRecords(eventsRes.recordset, shiftsRes.recordset, shiftConfig, dateStr)
+        .filter((r) => !isPlaceholderStroke(r))
+      : [],
+    realShiftNames,
     materials: materialsRes.recordset,
     dtLogRows: dtLogRes.recordset,
     dateStr,
@@ -73,7 +84,10 @@ export const buildDowntimeReportBlocks = (raw) => {
   // plain EventType="Downtime" row (ShiftName "Lunch"/"Dinner" is the only
   // signal it's a scheduled break, not a fault), so without this it would
   // inflate the emailed report's totals and show as "Unassigned".
-  const allDT = enriched.filter((r) => r.state === "Downtime" && r.shift !== "Lunch" && r.shift !== "Dinner");
+  const realShiftNames = raw.realShiftNames || [];
+  const isBreak = (r) => r.shift === "Lunch" || r.shift === "Dinner" ||
+    (realShiftNames.length > 0 && !!r.shift && r.shift !== "—" && !realShiftNames.includes(r.shift));
+  const allDT = enriched.filter((r) => r.state === "Downtime" && !isBreak(r));
 
   const dtRows = allDT.map((r, idx) => {
     const logged = dtLogRows.find((d) => d.EventId && String(d.EventId) === String(r.eventId));
@@ -85,7 +99,10 @@ export const buildDowntimeReportBlocks = (raw) => {
     };
   });
 
-  const changeovers = detectChangeovers(raw.records, undefined, raw.shiftStartMins, raw.breakWindowMins);
+  const changeovers = detectChangeovers(
+    raw.records.filter((r) => r.state !== "Shift Break" && !(r.state !== "Production" && isBreak(r))),
+    undefined, raw.shiftStartMins, raw.breakWindowMins,
+  );
   const coRows = changeovers.map((c, i) => ({
     idx: i + 1, shift: c.shift || "—",
     fromModel: getMaterialByModel(materials, c.fromModel)?.partName || c.fromModel,
@@ -125,8 +142,10 @@ export const buildDowntimeReportBlocks = (raw) => {
     });
   }
 
-  const briefSecs = allDT.filter((r) => r.effectiveState !== "Idle").reduce((s, r) => s + parseDurSecs(r.duration), 0);
-  const idleSecs = allDT.filter((r) => r.effectiveState === "Idle").reduce((s, r) => s + parseDurSecs(r.duration), 0);
+  // Merged (overlapping/nested stops counted once) — the same minutes the
+  // Downtime Report page and the Production Report show.
+  const briefSecs = mergedStateMins(allDT, "Downtime", raw.shiftStartMins) * 60;
+  const idleSecs = mergedStateMins(allDT, "Idle", raw.shiftStartMins) * 60;
   const coStats = changeoverStats(changeovers);
 
   if (briefSecs + idleSecs + coStats.overrunMins > 0) {
@@ -137,8 +156,10 @@ export const buildDowntimeReportBlocks = (raw) => {
         { label: "Minutes", align: "center", value: (r) => r.mins },
       ],
       rows: [
-        { type: "Downtime", mins: Math.round(briefSecs / 60) },
-        { type: "Idle", mins: Math.round(idleSecs / 60) },
+        { type: "Downtime (< 10 min stops)", mins: Math.round(briefSecs / 60) },
+        { type: "Idle (>= 10 min stops)", mins: Math.round(idleSecs / 60) },
+        // Overlapping stops counted once — matches the Production Report's Downtime total.
+        { type: "Total Downtime", mins: Math.round(mergedDurationMins(allDT, raw.shiftStartMins)) },
         { type: "Changeover Overrun", mins: coStats.overrunMins },
       ],
     });

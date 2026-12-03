@@ -45,7 +45,7 @@ const modelRowsHtml = (rows) => (rows || []).map((row) => `
       const isOee = c.key === "oee";
       const color = isOee ? oeeColor(Number(raw) || 0) : HIGHLIGHT_COLOR[c.key];
       const bold = c.key === "accepted" || c.key === "rejected" || isOee;
-      const suffix = PERCENT_KEYS.has(c.key) ? "%" : "";
+      const suffix = PERCENT_KEYS.has(c.key) && raw != null && raw !== "" ? "%" : "";
       const style = c.align === "center" ? numberCellStyle : cellStyle;
       const extra = `${color ? `color:${color};` : ""}${bold ? "font-weight:700;" : ""}`;
       const display = escapeHtml(raw ?? "") || "—";
@@ -61,7 +61,7 @@ const productionFooterHtml = (rows) => {
     let display = "";
     if (i === 0) display = "TOTAL / AVG";
     else if (isProductionSumColumn(c.key)) display = Math.round(footerTotals[c.key] || 0);
-    else if (isProductionAvgColumn(c.key)) display = `${(footerTotals[c.key] || 0).toFixed(1)}%`;
+    else if (isProductionAvgColumn(c.key)) display = footerTotals[c.key] == null ? "—" : `${Number(footerTotals[c.key]).toFixed(1)}%`;
     const style = i === 0 ? cellStyle : numberCellStyle;
     const color = c.key === "oee" ? `color:${oeeColor(Number(footerTotals.oee) || 0)};` : "";
     return `<td style="${style}${color}">${escapeHtml(display)}</td>`;
@@ -102,14 +102,16 @@ export const sendShiftEndReportMail = async ({ to, shiftName, date, rows, totals
             ${metricCard("Rejected", safeTotals.rejected ?? 0, "#dc2626")}
           </tr></table>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:8px;"><tr>
-            ${metricCard("Machine OEE", `${safeTotals.machineOEE ?? 0}%`, oeeColor(Number(safeTotals.machineOEE)))}
+            ${metricCard("Machine OEE", safeTotals.machineOEE == null ? "—" : `${safeTotals.machineOEE}%`, oeeColor(Number(safeTotals.machineOEE) || 0))}
             ${metricCard("Runtime", `${safeTotals.runMins ?? 0} min`, "#16a34a")}
             ${metricCard("Downtime", `${safeTotals.downMins ?? 0} min`, "#dc2626")}
             ${metricCard("Idle time", `${safeTotals.idleMins ?? 0} min`, "#b45309")}
           </tr></table>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:8px;"><tr>
-            ${metricCard("Planned changeovers", safeTotals.plannedChangeovers ?? 0, "#7c3aed", "50%")}
-            ${metricCard("Actual changeovers", safeTotals.actualChangeovers ?? 0, "#7c3aed", "50%")}
+            ${metricCard("Planned changeovers", safeTotals.plannedChangeovers ?? 0, "#7c3aed")}
+            ${metricCard("Actual changeovers", safeTotals.actualChangeovers ?? 0, "#7c3aed")}
+            ${metricCard("Slow loading", `${safeTotals.slowLoadingMins ?? 0} min`, "#d97706")}
+            ${metricCard("Minor stops", `${safeTotals.unloggedStopMins ?? 0} min`, "#ea580c")}
           </tr></table>
         </td></tr>
         <tr><td style="padding:20px 24px 0px;">

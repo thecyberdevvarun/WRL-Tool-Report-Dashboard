@@ -36,6 +36,7 @@ import {
   serveImage,
 } from "../controllers/audit-report/image.controller.js";
 import { getAuditMis } from "../controllers/audit-report/audit-mis.controller.js";
+import { getFgCycleTime } from "../controllers/audit-report/fg-cycle-time.controller.js";
 import { authenticate } from "../middlewares/auth.js";
 
 const router = express.Router();
@@ -86,6 +87,9 @@ router.get("/documents/:filename", serveTemplateDocument);
 
 // ==================== Audit MIS ====================
 router.get("/mis", getAuditMis);
+
+// ==================== FG cycle time (final assembly → FG print) ====================
+router.get("/fg-cycle-time", getFgCycleTime);
 
 // ==================== Audit Routes ====================
 router.get("/audits/stats", getAuditStats);

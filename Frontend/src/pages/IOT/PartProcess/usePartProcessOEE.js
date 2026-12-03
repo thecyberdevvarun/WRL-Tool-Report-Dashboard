@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSelector } from "react-redux";
 import toast from "react-hot-toast";
 import {
@@ -6,9 +6,9 @@ import {
   isActiveShift, shiftElapsedMins, shiftDurationMins, shiftPlannedProductionMins, toMins as sliceToMins,
 } from "../../../redux/slices/masterConfigSlice.js";
 import axios from "axios";
-import { mapDbRecord } from "../../../utils/mapDbRecord.js";
+import { computeWindowMetrics, ensureAbsTimes, mapWithAbsTimes, selectWindowRecords } from "../../../utils/partProcessMetrics.js";
 import { PART_PROCESS_API } from "../../../utils/factoryOsClient.js";
-import { enrichRecords, detectChangeovers, changeoverStats, isPunchingPart, resolveShiftAsOf, mergedDurationMins } from "../../../utils/productionLogic.js";
+import { enrichRecords, detectChangeovers, changeoverStats, isPunchingPart, resolveShiftAsOf } from "../../../utils/productionLogic.js";
 import { getTodayRange, getYesterdayRange, formatDateTimeLocal } from "../../../utils/dateUtils.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -63,13 +63,6 @@ const nextDateStr = (dateStr) => {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 };
 
-// FactoryOS supplies ShiftName on each event. Prefer that persisted identity
-// over deriving a shift from the clock: it stays correct for custom ranges and
-// for events whose displayed time contains a full datetime string.
-const normaliseShiftName = (value) => String(value || "")
-  .trim()
-  .replace(/\s+/g, " ")
-  .toLowerCase();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PUNCHING COMPONENT HELPERS
@@ -120,121 +113,50 @@ export const useClock = () => {
 //   • runTimeMins and downTimeMins are ALWAYS returned
 //   • No hardcoded P = 80
 
-export const computeOEE = ({ prodRecords, downRecords, plannedMins, materials, shiftStartMins = null }) => {
-  const ZERO = {
-    qty: 0, good: 0, bad: 0, componentQty: 0, componentGood: 0, componentBad: 0, passRate: 0,
-    downCount: 0, downMins: 0, runTimeMins: 0, avgCycleSecs: 0,
-    A: 0, P: 100, Q: 100, OEE: 0,
-    pUnverified: true, qUnverified: true,
-  };
-
-  if (!prodRecords.length && !downRecords.length) return ZERO;
-
-  const qty      = prodRecords.reduce((s, r) => s + (r.qty ?? 0), 0);
-  // Merge overlapping/duplicate downtime records before summing — raw sync
-  // data nests a coarse gap-filler record around several finer-grained
-  // sub-records covering the same span, so naive per-record summation
-  // double/triple-counts that overlap.
-  const downMins = Math.round(mergedDurationMins(downRecords, shiftStartMins));
-  const downSecs = downMins * 60;
-  const runSecs  = prodRecords.reduce((s, r) => s + parseDurSecs(r.duration), 0);
-  const runTimeMins = Math.round(runSecs / 60);
-
-  // ── A: Availability ───────────────────────────────────────────────────────
-  // Planned time = configured shift duration (passed in as plannedMins).
-  // However when "All Shifts" fetches 2 calendar days, accumulated downtime
-  // can exceed a single shift's window making A go negative.
-  // Guard: planned is always at least runTimeMins (machine was running that long)
-  // and at most runTimeMins + downMins (total active machine time observed).
-  // This gives a meaningful A without requiring a separate calendar API.
-  const actualObservedMins = runTimeMins + downMins;
-  // For "All Shifts" the passed plannedMins = sum of ALL configured shifts which
-  // may be less than actual span when data covers 2 days. Use the larger value.
-  const planned  = Math.max(plannedMins, runTimeMins, 1);
-  const A        = Math.min(100, Math.max(0, Math.round(((planned - downMins) / planned) * 100)));
-
-  // Availability only needs runtime/downtime, both already known here — a
-  // window with zero COMPLETED parts (still mid-cycle, or a downtime-only
-  // window) can still have a real, non-zero A. Only P/Q/OEE genuinely need
-  // qty > 0 to mean anything, so they alone fall back (P/Q stay at ZERO's
-  // "unverified" 100, giving OEE = A × 100 × 100 ÷ 10000 = A).
-  if (qty === 0) {
-    return { ...ZERO, downCount: downRecords.length, downMins, runTimeMins, A, OEE: A };
-  }
-
-  // ── Component-unit quantities ───────────────────────────────────────────
-  // Convert every record's machine/sheet qty into component units (punching
-  // parts: sheets × comps/sheet). Computed up front so Performance can use
-  // component qty instead of raw sheet qty — DefinedComponentCycleTime is a
-  // per-COMPONENT cycle time, so multiplying it by raw sheet qty understated
-  // P for any punching part with >1 component per sheet.
-  const hasQualityData = prodRecords.some(r => r.quality != null && r.quality !== "");
-  let componentQty = 0;
-  let componentGood = 0;
-  const modelComponentTally = {};
-  prodRecords.forEach((r) => {
-    const mat = getMaterialByModel(materials, r.model);
-    const comp = componentQtyFromMaster(r.qty ?? 0, mat);
-    componentQty += comp;
-    if (!hasQualityData || r.quality === "GOOD") componentGood += comp;
-    if (r.model) modelComponentTally[r.model] = (modelComponentTally[r.model] || 0) + comp;
-  });
-  componentQty  = Math.round(componentQty);
-  componentGood = Math.round(componentGood);
+export const computeOEE = ({
+  prodRecords = [],
+  downRecords = [],
+  records = null,
+  materials,
+  realShiftNames = [],
+  // Kept for call-site compatibility — the shared calculation measures time
+  // from the events themselves and no longer needs a configured plan.
+  plannedMins, // eslint-disable-line no-unused-vars
+  shiftStartMins, // eslint-disable-line no-unused-vars
+}) => {
+  // Same calculation as the Production Report (utils/partProcessMetrics.js):
+  // measured run time, merged downtime (breaks excluded), slow loading and
+  // minor stops, time-weighted A/P/Q/OEE. Pass `records` (every event of the
+  // window, incl. Shift Break / Lunch / Dinner) when available so gaps
+  // spanning a break aren't counted as stops.
+  const source = ensureAbsTimes(records ?? [...prodRecords, ...downRecords]);
+  const { totals } = computeWindowMetrics({ records: source, materials, realShiftNames });
+  const qty = totals.sheetQty;
+  const componentQty = totals.componentQty;
+  const componentGood = totals.accepted;
   const componentBad = Math.max(0, componentQty - componentGood);
-
-  // ── P: Performance ────────────────────────────────────────────────────────
-  // Ideal production time = sum, across every model actually run, of that
-  // model's OWN component qty × its OWN DefinedComponentCycleTime — not one
-  // "dominant" model's cycle time applied against the whole shift's qty.
-  // Models with no configured cycle time simply don't contribute to either
-  // side (same "don't penalise unknown config" rule as before, now applied
-  // per model instead of picking one model for the entire shift).
-  let idealProdSecs = 0;
-  let anyIdealCycle = false;
-  Object.entries(modelComponentTally).forEach(([model, compQty]) => {
-    const mat = getMaterialByModel(materials, model);
-    const cycleSecs = mat?.definedComponentCycleTime > 0 ? mat.definedComponentCycleTime : null;
-    if (cycleSecs) {
-      idealProdSecs += compQty * cycleSecs;
-      anyIdealCycle = true;
-    }
-  });
-  const plannedSecs  = planned * 60;
-  const netSecs      = Math.max(1, plannedSecs - downSecs);
-  const pUnverified  = !anyIdealCycle;
-  const P            = anyIdealCycle
-    ? Math.min(100, Math.max(0, Math.round((idealProdSecs / netSecs) * 100)))
-    : 100;  // no model in this window has a configured std cycle → don't penalise, flag instead
-
-  // ── Q: Quality ────────────────────────────────────────────────────────────
-  const good           = hasQualityData
-    ? prodRecords.filter(r => r.quality === "GOOD").reduce((s, r) => s + (r.qty ?? 0), 0)
-    : qty; // treat all as good when quality sensor not connected
-  const qUnverified    = !hasQualityData;
-  const Q              = qty > 0 ? Math.min(100, Math.round((good / qty) * 100)) : 100;
-
-  // A, P and Q are percentages, so convert their product back to a
-  // percentage with the standard OEE formula: A × P × Q ÷ 10,000.
-  const OEE = Math.round((A * P * Q) / 10000);
-
-  // Only records that actually produced something count as a real cycle
-  // sample — a Production-state event with 0 parts (e.g. a sync-gap
-  // placeholder covering an outage window) has no completed cycle to
-  // measure, so it must not drag this average. runTimeMins above is
-  // unaffected by this filter — it deliberately still counts that time
-  // toward Availability, since the machine genuinely was in Production
-  // state for that long.
-  const cycleRecords = prodRecords.filter((r) => (r.qty ?? 0) > 0);
-  const avgCycleSecs = cycleRecords.length > 0
-    ? Math.round(cycleRecords.reduce((s, r) => s + parseDurSecs(r.duration), 0) / cycleRecords.length)
-    : 0;
-
+  const perSheet = qty > 0 ? componentQty / qty : 1;
+  const bad = Math.round(componentBad / (perSheet || 1));
+  const good = Math.max(0, qty - bad);
+  const strokes = source.filter((r) => r.state === "Production" && (r.qty ?? 0) > 0);
   return {
-    qty, good, bad: Math.max(0, qty - good), componentQty, componentGood, componentBad,
-    passRate: Math.round((good / qty) * 100),
-    downCount: downRecords.length, downMins, runTimeMins, avgCycleSecs,
-    A, P, Q, OEE, pUnverified, qUnverified,
+    qty, good, bad, componentQty, componentGood, componentBad,
+    passRate: qty > 0 ? Math.round((good / qty) * 100) : 0,
+    downCount: source.filter((r) => r.state === "Downtime").length,
+    downMins: Math.round(totals.downtimeMins),
+    runTimeMins: Math.round(totals.runMins),
+    slowLoadingMins: totals.slowLoadingMins,
+    minorStopMins: totals.minorStopMins,
+    totalTimeMins: totals.totalTimeMins,
+    avgCycleSecs: strokes.length
+      ? Math.round((totals.runMins * 60) / strokes.length)
+      : 0,
+    A: totals.availability ?? 0,
+    P: totals.performance ?? 100,
+    Q: totals.quality ?? 100,
+    OEE: totals.oee ?? (totals.availability ?? 0),
+    pUnverified: totals.performance == null,
+    qUnverified: !source.some((r) => r.quality && r.quality !== "GOOD"),
   };
 };
 
@@ -248,6 +170,9 @@ export const usePartProcessOEE = () => {
   const time      = useClock();
   const materials = useSelector(selectMaterials);
   const shifts    = useSelector(selectShifts).filter(s => s.status);
+  // Read inside loadForRange without making it change identity every render.
+  const shiftsRef = useRef(shifts);
+  shiftsRef.current = shifts;
   const shiftHistory = useSelector(selectShiftHistory);
 
   const [records, setRecords]           = useState([]);
@@ -346,17 +271,12 @@ export const usePartProcessOEE = () => {
         // 08:00 assuming EventDate lagged an overnight shift's post-midnight
         // tail — but EventDate was already correct, so that bump pushed the
         // tail's timestamp a full day late, past rEnd, silently dropping it.
-        const filtered = rows.filter(r => {
-          if (!r.StartTime) return true; // keep if no time (let downstream handle)
-          const eventDate = String(r.EventDate).slice(0, 10);
-          const timeStr   = String(r.StartTime);
-          const ts = (timeStr.includes("T") || timeStr.length > 8)
-            ? new Date(timeStr).getTime()
-            : new Date(`${eventDate}T${timeStr}`).getTime();
-          return ts >= rStart && ts <= rEnd;
-        });
-        const mapped = (filtered.length > 0 ? filtered : rows)
-          .map((r, i) => ({ ...mapDbRecord(r, i), eventDate: String(r.EventDate).slice(0, 10) }))
+        // Shared window rule (utils/partProcessMetrics.js), same as the
+        // Production Report: records that START in [rStart, rEnd) — the end
+        // is exclusive, so the next day's 08:00:00 event no longer leaks into
+        // "today" — and downtime crossing an edge clipped to the window. An
+        // empty window stays empty (it used to fall back to every row fetched).
+        const mapped = selectWindowRecords(mapWithAbsTimes(rows), rStart, rEnd, shiftsRef.current)
           // FactoryOS occasionally syncs a negative/garbage Duration for a
           // gap-filler placeholder record written at shift-start, before the
           // real finer-grained records supersede it (same exclusion
@@ -405,46 +325,22 @@ export const usePartProcessOEE = () => {
   // ── Shift-filtered records ──────────────────────────────────────────────
   const shiftRecords = useMemo(() => {
     if (!selectedShift) return records;
-
-    const selectedShiftName = normaliseShiftName(selectedShift.shiftName);
-    const recordsWithShiftName = selectedShiftName
-      ? records.filter((r) => normaliseShiftName(r.shift) && normaliseShiftName(r.shift) !== "—")
-      : [];
-
-    // When the source contains ShiftName, use it as the authoritative filter.
-    // The previous implementation only inspected clock time; if a shift's
-    // configuration was incomplete it returned the complete record set, so all
-    // shift buttons displayed the same KPI values.
-    if (recordsWithShiftName.length > 0) {
-      return records.filter(
-        (r) => normaliseShiftName(r.shift) === selectedShiftName,
-      );
-    }
-
-    // Older imports without ShiftName are still supported by the time window.
     if (!resolvedSelectedShift?.startTime || !resolvedSelectedShift?.endTime) return [];
 
-    const ssm    = sliceToMins(resolvedSelectedShift.startTime);
-    const sem    = sliceToMins(resolvedSelectedShift.endTime);
-    const isON   = sem <= ssm;
-    const nextDt = isON ? nextDateStr(selectedDate) : null;
-
-    return records.filter(r => {
-      if (!r.startTime) return false;
-      const t = timeStrToMins(r.startTime);
-      if (t === null) return false;
-      if (!isON) {
-        if (r.eventDate && r.eventDate !== selectedDate) return false;
-        return t >= ssm && t < sem;
-      }
-      if (r.eventDate) {
-        if (r.eventDate === selectedDate) return t >= ssm;
-        if (r.eventDate === nextDt)       return t < sem;
-        return false;
-      }
-      return t >= ssm || t < sem;
-    });
-  }, [records, selectedShift, selectedDate, resolvedSelectedShift]);
+    // Shared window rule (utils/partProcessMetrics.js), same as the
+    // Production Report and the shift-end email: the shift's configured
+    // window on selectedDate (overnight shift ends next day), every event
+    // starting in it — incl. Lunch/Dinner-tagged strokes and breaks, which
+    // the calculation itself handles — with downtime crossing an edge
+    // clipped. (Filtering by the ShiftName tag dropped strokes made during
+    // lunch and the first stop of the shift when it was tagged to the
+    // previous shift.)
+    const ssm = sliceToMins(resolvedSelectedShift.startTime);
+    const sem = sliceToMins(resolvedSelectedShift.endTime);
+    const w0 = new Date(`${selectedDate}T00:00:00`).getTime() + ssm * 60000;
+    const w1 = new Date(`${sem <= ssm ? nextDateStr(selectedDate) : selectedDate}T00:00:00`).getTime() + sem * 60000;
+    return selectWindowRecords(records, w0, w1, shifts);
+  }, [records, selectedShift, selectedDate, resolvedSelectedShift, shifts]);
 
   // ── Changeover analysis ─────────────────────────────────────────────────
   // For "All Shifts", use all records; for specific shift, use shiftRecords
@@ -469,10 +365,8 @@ export const usePartProcessOEE = () => {
 
   // ── OEE — unified computeOEE for both All Shifts + per shift ────────────
   const allShiftOEE = useMemo(() => {
-    // For "All Shifts", use all records (not filtered by eventDate) to get the complete OEE
-    // for the selected date range. The date filtering is already done by loadForRange.
-    const prod = records.filter(r => r.state === "Production");
-    const down = records.filter(r => r.state === "Downtime");
+    // For "All Shifts", use all records of the loaded range (window-selected
+    // by loadForRange).
 
     // plannedMins = sum of net production time (shift duration minus
     // configured breaks) of all active shifts, each resolved to the timing
@@ -486,7 +380,7 @@ export const usePartProcessOEE = () => {
     // must keep the gap auto-detection (shiftStartMins: null) rather than the
     // closure's current `shiftStartMins`, which belongs to whichever single
     // shift happens to be selected right now (or none).
-    return computeOEE({ prodRecords: prod, downRecords: down, plannedMins, materials, shiftStartMins: null });
+    return computeOEE({ records, plannedMins, materials, realShiftNames: shifts.map((s) => s.shiftName), shiftStartMins: null });
   }, [records, shifts, materials, shiftHistory, selectedDate]);
 
   const shiftOEE = useMemo(() => {
@@ -494,15 +388,13 @@ export const usePartProcessOEE = () => {
     // including both the selectedDate portion and the D+1 after-midnight portion
     // for overnight shifts (Shift 2: 20:00 D → 08:00 D+1).
     // Use shiftRecords directly — no extra date filter needed here.
-    const prod = shiftRecords.filter(r => r.state === "Production");
-    const down = shiftRecords.filter(r => r.state === "Downtime");
     const plannedMins = resolvedSelectedShift ? Math.max(1, shiftPlannedProductionMins(resolvedSelectedShift)) : 480;
     // Pass the known shift boundary (same one detectChangeovers uses above)
     // so the downtime merge doesn't have to guess where the day rolls over —
     // guessing is what let a plain day shift's own records get misread as
     // spilling from the previous day, inflating downtime by ~24h.
-    return computeOEE({ prodRecords: prod, downRecords: down, plannedMins, materials, shiftStartMins });
-  }, [shiftRecords, resolvedSelectedShift, materials, shiftStartMins]);
+    return computeOEE({ records: shiftRecords, plannedMins, materials, realShiftNames: shifts.map((s) => s.shiftName), shiftStartMins });
+  }, [shiftRecords, resolvedSelectedShift, materials, shiftStartMins, shifts]);
 
   // Active OEE values (shift-scoped when a shift is selected)
   const activeOEEData    = selectedShift ? shiftOEE    : allShiftOEE;

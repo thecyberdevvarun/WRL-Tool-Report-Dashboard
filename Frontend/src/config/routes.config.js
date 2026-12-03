@@ -243,6 +243,7 @@ const AuditApproval = lazy(
   () => import("../pages/AuditReport/Audit/AuditApproval"),
 );
 const AuditMIS = lazy(() => import("../pages/AuditReport/AuditMIS"));
+const FgCycleTime = lazy(() => import("../pages/AuditReport/FgCycleTime"));
 const AuditDashboard = lazy(
   () => import("../pages/AuditReport/Auditdashboard"),
 );
@@ -995,6 +996,12 @@ export const ROUTE_CONFIG = [
         path: "/auditreport/mis",
         label: "Audit MIS",
         component: AuditMIS,
+        group: "audits",
+      },
+      {
+        path: "/auditreport/fg-cycle-time",
+        label: "FG Cycle Time",
+        component: FgCycleTime,
         group: "audits",
       },
       {

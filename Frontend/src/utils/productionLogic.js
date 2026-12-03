@@ -228,6 +228,96 @@ export const mergedDurationMins = (records, shiftStartMins = null) =>
   mergeIntervals(buildIntervals(records, records, shiftStartMins))
     .reduce((sum, iv) => sum + (iv.end - iv.start), 0);
 
+// ── Stroke-gap losses (slow loading + minor stops) ─────────────────────────
+// A same-part gap longer than this is a stop, not slow loading.
+export const SHORT_STOP_SECS = 60;
+// A single "Production" event longer than this is a sync placeholder, not a stroke.
+export const PLACEHOLDER_STROKE_SECS = 600;
+
+/**
+ * Measures the time between consecutive real strokes of the same part that
+ * the machine logged as neither production nor downtime — loss that
+ * otherwise disappears from every time total.
+ *
+ * For each pair of back-to-back strokes of the same part (no other part's
+ * stroke in between) whose gap does not touch any Downtime / Shift Break
+ * record, the part beyond the configured loading/unloading allowance is:
+ *   - gap <= SHORT_STOP_SECS : slow loading (speed loss)
+ *   - gap >  SHORT_STOP_SECS : a minor stop (not logged as downtime)
+ *
+ * Strokes are de-duplicated (same start time + model). 0-qty "Production"
+ * events still count as machine time (the machine was cycling — rework or a
+ * cycle split at a boundary), but placeholder-length events are ignored.
+ *
+ * @param records       Records with state, model, qty, _absMs, _absMsEnd (epoch ms).
+ * @param loadUnloadSecsFor  (stroke) => configured loading/unloading seconds for that stroke's part.
+ * @returns Array of { stroke, gapSecs, withinSecs, overSecs, isStop, startMs, endMs } —
+ *          only gaps with time beyond the allowance, attributed to the LATER stroke.
+ *          (See measureStrokeTime for the full measurement.)
+ */
+export const measureStrokeGaps = (records, loadUnloadSecsFor = () => 0) =>
+  measureStrokeTime(records, loadUnloadSecsFor).gaps.filter((g) => g.overSecs > 0);
+
+/** True for a "Production" event too long to be one stroke (sync placeholder). */
+export const isPlaceholderStroke = (r) =>
+  r.state === "Production" && r._absMs != null && r._absMsEnd != null &&
+  (r._absMsEnd - r._absMs) / 1000 > PLACEHOLDER_STROKE_SECS;
+
+/**
+ * Measured machine time from the real stroke timestamps — the clock-based
+ * replacement for "components x average cycle time".
+ *
+ * @returns {
+ *   strokes: [{ stroke, runSecs }]  — each real stroke's machine time, with
+ *            any overlap with earlier strokes removed (the feed sends
+ *            near-duplicate strokes that overlap or nest inside each other);
+ *   gaps:    [{ stroke, gapSecs, withinSecs, overSecs, isStop, startMs, endMs }]
+ *            — every same-part gap that touches no Downtime / Shift Break,
+ *            split into loading within the allowance (withinSecs) and the
+ *            part beyond it (overSecs: slow loading, or a minor stop
+ *            when the gap is over SHORT_STOP_SECS). Attributed to the LATER stroke.
+ * }
+ */
+export const measureStrokeTime = (records, loadUnloadSecsFor = () => 0) => {
+  const seen = new Set();
+  const strokes = records
+    .filter((r) => r.state === "Production" && r._absMs != null && r._absMsEnd != null)
+    .filter((r) => r._absMsEnd >= r._absMs && !isPlaceholderStroke(r))
+    .filter((r) => {
+      const key = `${r._absMs}|${r.model}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a._absMs - b._absMs);
+
+  const stops = records
+    .filter((r) => r.state !== "Production" && r._absMs != null)
+    .map((r) => [r._absMs, Math.max(r._absMs, r._absMsEnd ?? r._absMs)]);
+  const touchesStop = (a, b) => stops.some(([s, e]) => s < b && e > a);
+
+  const runs = [];
+  const gaps = [];
+  // Measure from the latest stroke end seen so far, not just the previous
+  // stroke's end, so overlapping/nested near-duplicates are counted once.
+  let lastEndMs = -Infinity;
+  for (let i = 0; i < strokes.length; i++) {
+    const cur = strokes[i];
+    const prev = strokes[i - 1];
+    const startMs = lastEndMs;
+    runs.push({ stroke: cur, runSecs: Math.max(0, cur._absMsEnd - Math.max(cur._absMs, lastEndMs)) / 1000 });
+    lastEndMs = Math.max(lastEndMs, cur._absMsEnd);
+    if (!prev || prev.model !== cur.model) continue; // first stroke / part change — not loading
+    const endMs = cur._absMs;
+    if (endMs <= startMs || touchesStop(startMs, endMs)) continue;
+    const gapSecs = (endMs - startMs) / 1000;
+    const withinSecs = Math.min(gapSecs, Number(loadUnloadSecsFor(cur)) || 0);
+    const overSecs = gapSecs - withinSecs;
+    gaps.push({ stroke: cur, gapSecs, withinSecs, overSecs, isStop: gapSecs > SHORT_STOP_SECS && overSecs > 0, startMs, endMs });
+  }
+  return { strokes: runs, gaps };
+};
+
 // ── Rule 2: Changeover detection ──────────────────────────────────────────────
 /**
  * @param records       Array of enriched production records
