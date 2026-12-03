@@ -667,9 +667,10 @@ export const getPostFoamingGroupAFreezerHourlyReport = tryCatch(
       JOIN Material m        ON Psno.Material = m.MatCode
       JOIN Users u           ON b.Operator    = u.UserCode
       WHERE
-        c.StationCode = 1220003
+        c.StationCode in (1220003,1230007)
         AND b.ActivityType = 5
         AND b.ActivityOn BETWEEN @StartTime AND @EndTime
+        AND b.remark=12301
       GROUP BY
         DATEPART(DAY,  b.ActivityOn),
         DATEPART(HOUR, b.ActivityOn),
@@ -726,9 +727,10 @@ export const getPostFoamingGroupBFreezerHourlyReport = tryCatch(
       JOIN Material m        ON Psno.Material = m.MatCode
       JOIN Users u           ON b.Operator    = u.UserCode
       WHERE
-        c.StationCode = 1220004
+        c.StationCode in (1220004,1230007)
         AND b.ActivityType = 5
         AND b.ActivityOn BETWEEN @StartTime AND @EndTime
+        AND b.remark=12302 
       GROUP BY
         DATEPART(DAY,  b.ActivityOn),
         DATEPART(HOUR, b.ActivityOn),
