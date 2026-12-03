@@ -282,6 +282,82 @@ export const changeoverStats = (changeovers) => ({
   overrunMins:  Math.round(changeovers.reduce((s, c) => s + c.overrunMins, 0) * 10) / 10,
 });
 
+// ── Stroke-gap losses (slow loading + minor stops) ─────────────────────────
+// Backend port of measureStrokeGaps in Frontend/src/utils/productionLogic.js —
+// keep the two in sync.
+export const SHORT_STOP_SECS = 60;          // same-part gap above this = a stop, not slow loading
+export const PLACEHOLDER_STROKE_SECS = 600; // a "Production" event longer than this is a placeholder
+
+/**
+ * Time between consecutive strokes of the same part that the machine logged
+ * as neither production nor downtime. Gaps touching any Downtime / Shift
+ * Break record, or with another part's stroke in between, are skipped. The
+ * part beyond the loading/unloading allowance is slow loading (gap <= 60 s)
+ * or a minor stop (gap > 60 s).
+ *
+ * @param records  { state, model, _absMs, _absMsEnd } — epoch ms.
+ * @param loadUnloadSecsFor  (stroke) => configured loading/unloading seconds.
+ * @returns [{ stroke, gapSecs, overSecs, isStop, startMs, endMs }], attributed to the later stroke.
+ */
+export const measureStrokeGaps = (records, loadUnloadSecsFor = () => 0) =>
+  measureStrokeTime(records, loadUnloadSecsFor).gaps.filter((g) => g.overSecs > 0);
+
+/** True for a "Production" event too long to be one stroke (sync placeholder). */
+export const isPlaceholderStroke = (r) =>
+  r.state === "Production" && r._absMs != null && r._absMsEnd != null &&
+  (r._absMsEnd - r._absMs) / 1000 > PLACEHOLDER_STROKE_SECS;
+
+/**
+ * Measured machine time from the stroke timestamps (backend port of the
+ * same function in Frontend/src/utils/productionLogic.js — keep in sync).
+ * @returns { strokes: [{ stroke, runSecs }], gaps: [{ stroke, gapSecs, withinSecs, overSecs, isStop, startMs, endMs }] }
+ */
+export const measureStrokeTime = (records, loadUnloadSecsFor = () => 0) => {
+  const seen = new Set();
+  const strokes = records
+    .filter((r) => r.state === "Production" && r._absMs != null && r._absMsEnd != null)
+    .filter((r) => r._absMsEnd >= r._absMs && !isPlaceholderStroke(r))
+    .filter((r) => {
+      const key = `${r._absMs}|${r.model}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a._absMs - b._absMs);
+
+  const stops = records
+    .filter((r) => r.state !== "Production" && r._absMs != null)
+    .map((r) => [r._absMs, Math.max(r._absMs, r._absMsEnd ?? r._absMs)]);
+  const touchesStop = (a, b) => stops.some(([s, e]) => s < b && e > a);
+
+  const runs = [];
+  const gaps = [];
+  // Measure from the latest stroke end so far — near-duplicate strokes overlap.
+  let lastEndMs = -Infinity;
+  for (let i = 0; i < strokes.length; i++) {
+    const cur = strokes[i];
+    const prev = strokes[i - 1];
+    const startMs = lastEndMs;
+    runs.push({ stroke: cur, runSecs: Math.max(0, cur._absMsEnd - Math.max(cur._absMs, lastEndMs)) / 1000 });
+    lastEndMs = Math.max(lastEndMs, cur._absMsEnd);
+    if (!prev || prev.model !== cur.model) continue; // first stroke / part change — not loading
+    const endMs = cur._absMs;
+    if (endMs <= startMs || touchesStop(startMs, endMs)) continue;
+    const gapSecs = (endMs - startMs) / 1000;
+    const withinSecs = Math.min(gapSecs, Number(loadUnloadSecsFor(cur)) || 0);
+    const overSecs = gapSecs - withinSecs;
+    gaps.push({ stroke: cur, gapSecs, withinSecs, overSecs, isStop: gapSecs > SHORT_STOP_SECS && overSecs > 0, startMs, endMs });
+  }
+  return { strokes: runs, gaps };
+};
+
+// Epoch ms built as UTC-midnight + time of day (see shift-report.service.js) -> "HH:MM:SS"
+export const fmtClockUtc = (ms) => {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+};
+
 /**
  * Extract the actual program name from a machine barcode string.
  * "% O0001(1130596-C-OUTER-BTM-FLT-875H-NEW)" → "1130596-C-OUTER-BTM-FLT-875H-NEW"
@@ -435,24 +511,90 @@ export const computeOEE = ({ prodRecords, downRecords, plannedMins, materials, s
  * per-model OEE/production rows — backend port of ProductionReport.jsx's
  * aggregateRecords(), used to build the shift-end email report.
  */
+/**
+ * A / P / Q / OEE from measured time — same formulas as the Production
+ * Report page (ProductionReport.jsx). Works for one row or for summed rows
+ * (time-weighted shift totals):
+ *   A = operating / (operating + downtime)
+ *   P = ideal / operating   (Standard-CT rows only; none → null)
+ *   Q = accepted / components
+ * Returns percentages (1 decimal), null when not computable.
+ */
+export const oeeFromTimes = ({ operatingSecs = 0, downtimeTotalSecs = 0, idealSecs = 0, perfOperatingSecs = 0, componentQty = 0, accepted = 0 }) => {
+  if (!(componentQty > 0)) return { availability: null, performance: null, quality: null, oee: null };
+  const A = operatingSecs + downtimeTotalSecs > 0 ? operatingSecs / (operatingSecs + downtimeTotalSecs) : null;
+  const P = perfOperatingSecs > 0 ? Math.min(1, idealSecs / perfOperatingSecs) : null;
+  const Q = Math.min(1, accepted / componentQty);
+  const pct = (x) => (x == null ? null : Math.round(x * 1000) / 10);
+  return {
+    availability: pct(A),
+    performance: pct(P),
+    quality: pct(Q),
+    oee: A != null && P != null ? pct(A * P * Q) : null,
+  };
+};
+
+/** Time-weighted A/P/Q/OEE over rows carrying oeeFromTimes inputs. */
+export const weightedOee = (rows) => {
+  const s = (k) => rows.reduce((acc, r) => acc + (Number(r[k]) || 0), 0);
+  return oeeFromTimes({
+    operatingSecs: s("operatingSecs"), downtimeTotalSecs: s("downtimeTotalSecs"),
+    idealSecs: s("idealSecs"), perfOperatingSecs: s("perfOperatingSecs"),
+    componentQty: s("componentQty"), accepted: s("accepted"),
+  });
+};
+
 export const aggregateRecords = (records, materials, dateStr, plans = [], shiftName = null, realShiftNames = [], shiftStartMins = null, breakWindowMins = null) => {
   if (!records.length) return [];
 
-  // Downtime rows do not carry a model. Keep each stop with the model that
-  // ran immediately before it in the same shift instead of discarding it as
-  // an UNKNOWN row.
-  const lastModelByShift = new Map();
-  const enriched = enrichRecords(records).map((record) => {
-    const shiftKey = record.shift || "__unassigned_shift__";
-    if (record.state === "Production" && record.model) {
-      lastModelByShift.set(shiftKey, record.model);
-      return record;
+  // Same rules as the Production Report page (ProductionReport.jsx's
+  // aggregateRecords) — keep in sync:
+  //  * placeholder "Production" events (one event spanning many minutes or
+  //    hours) are dropped — not strokes;
+  //  * Lunch/Dinner-tagged strokes belong to the real shift around them, and
+  //    Lunch/Dinner downtime / Shift Break events are the scheduled break —
+  //    kept only as context for gap measurement, never counted as downtime;
+  //  * a stop goes to the part that ran before it in the same shift, or —
+  //    before the shift's first part — to the part that ran next.
+  const sorted = enrichRecords(records)
+    .filter((r) => !isPlaceholderStroke(r))
+    .sort((a, b) => (a._absMs ?? 0) - (b._absMs ?? 0));
+  const isBreakShift = (s) =>
+    realShiftNames.length > 0 && !!s && s !== "—" && !realShiftNames.includes(s);
+  const firstRealShift = sorted.find((r) => !isBreakShift(r.shift))?.shift ?? null;
+  let lastRealShift = null;
+  const normalized = sorted.map((r) => {
+    if (!isBreakShift(r.shift)) {
+      lastRealShift = r.shift;
+      return r.state === "Shift Break" ? { ...r, _isBreak: true } : r;
     }
-    if (record.state === "Downtime" && !record.model) {
-      const model = lastModelByShift.get(shiftKey);
-      if (model) return { ...record, model };
+    const shift = lastRealShift || firstRealShift || r.shift;
+    return r.state === "Production" ? { ...r, shift } : { ...r, shift, _isBreak: true };
+  });
+  const grouped = normalized.filter((r) => !r._isBreak);
+
+  const isStroke = (r) => r.state === "Production" && r.model;
+  const before = [];
+  const after = [];
+  {
+    const last = new Map();
+    let any = null;
+    grouped.forEach((r, i) => {
+      before[i] = { same: last.get(r.shift), any };
+      if (isStroke(r)) { last.set(r.shift, r); any = r; }
+    });
+    const next = new Map();
+    any = null;
+    for (let i = grouped.length - 1; i >= 0; i--) {
+      const r = grouped[i];
+      after[i] = { same: next.get(r.shift), any };
+      if (isStroke(r)) { next.set(r.shift, r); any = r; }
     }
-    return record;
+  }
+  const enriched = grouped.map((r, i) => {
+    if (r.state === "Production" || r.model) return r;
+    const src = before[i].same || after[i].same || before[i].any || after[i].any;
+    return src ? { ...r, model: src.model, sapCode: src.sapCode, shift: src.shift } : r;
   });
 
   const map = {};
@@ -474,18 +616,21 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
         idleCount: 0,
         cycleSecs: [], productionEvents: 0,
         rawRecords: [],
+        completedAtMs: null,
+        runSecs: 0, slowLoadingSecs: 0, unloggedStopSecs: 0, unloggedStops: [],
       };
     }
 
     const g = map[key];
     g.rawRecords.push(r);
-    // Records arrive pre-sorted by StartTime ASC (fetchShiftRawData's query),
-    // so first-seen/last-seen tracks the model's production window within
-    // this single-date, single-shift fetch. (Doesn't attempt to re-order an
-    // overnight shift's wrapped 00:00-08:00 tail — that's a display-only
-    // approximation, not used in any OEE math below.)
-    if (!g.startedAt && r.startTime) g.startedAt = r.startTime;
-    if (r.endTime || r.startTime) g.completedAt = r.endTime || r.startTime;
+    // Records are sorted by absolute time above, so the first record is the
+    // start; Completed is the latest END seen (not just the last record's).
+    if (!g.startedAt && r.startTime) { g.startedAt = r.startTime; g.startedAtMs = r._absMs ?? null; }
+    const endMs = r._absMsEnd ?? r._absMs;
+    if (endMs != null ? (g.completedAtMs == null || endMs > g.completedAtMs) : (r.endTime || r.startTime)) {
+      g.completedAtMs = endMs ?? g.completedAtMs;
+      g.completedAt = r.endTime || r.startTime;
+    }
 
     if (r.state === "Production") {
       g.actualQty += r.qty ?? 0;
@@ -501,6 +646,31 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
       g.idleCount += 1;
     } else if (r.effectiveState === "Downtime") {
       g.downtimeCount += 1;
+    }
+  });
+
+  // ---- Measured time from stroke timestamps (needs _absMs/_absMsEnd) ----
+  // Actual Time = machine cycles + loading within the allowance; the gap
+  // beyond it is slow loading (<= 1 min) or a minor stop (> 1 min).
+  // Measured on `normalized` so gaps spanning a break or downtime are skipped.
+  const keyOf = (r) => getMaterialByModel(materials, r.model)?.sapCode || r.sapCode || "UNKNOWN";
+  const measured = measureStrokeTime(
+    normalized,
+    (stroke) => getMaterialByModel(materials, stroke.model)?.pncLoadingUnloading,
+  );
+  measured.strokes.forEach(({ stroke, runSecs }) => {
+    const g = map[keyOf(stroke)];
+    if (g) g.runSecs += runSecs;
+  });
+  measured.gaps.forEach((gap) => {
+    const g = map[keyOf(gap.stroke)];
+    if (!g) return;
+    g.runSecs += gap.withinSecs;
+    if (gap.isStop) {
+      g.unloggedStopSecs += gap.overSecs;
+      g.unloggedStops.push({ from: fmtClockUtc(gap.startMs), to: fmtClockUtc(gap.endMs), mins: Math.round(gap.gapSecs / 6) / 10 });
+    } else {
+      g.slowLoadingSecs += gap.overSecs;
     }
   });
 
@@ -528,8 +698,11 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
     return p;
   };
 
+  // Production order — the part made first is listed first (SAP-code keys
+  // would otherwise iterate in numeric order, not insertion order).
   const producedRows = Object.values(map)
     .filter((row) => row.sapCode !== "UNKNOWN")
+    .sort((a, b) => (a.startedAtMs ?? Infinity) - (b.startedAtMs ?? Infinity))
     .map((row, idx) => {
       const avgCycleSecs = row.cycleSecs.length > 0
         ? Math.round(row.cycleSecs.reduce((a, b) => a + b, 0) / row.cycleSecs.length)
@@ -555,21 +728,9 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
 
       const availableTimeSecs = planQty * row.definedCycleTime;
       const totalDowntimeSecs = downtimeSecs + idleSecs;
-      const actualTimeMins = Math.round((row.actualQty * avgCycleSecs) / 60);
-      const A = availableTimeSecs > 0
-        ? Math.max(0, Math.min(1, (availableTimeSecs - totalDowntimeSecs) / availableTimeSecs))
-        : 0;
-      const netOperatingSecs = Math.max(1, availableTimeSecs - totalDowntimeSecs);
-      const P = row.definedCycleTime > 0
-        ? Math.max(0, Math.min(1, (row.actualQty * row.definedCycleTime) / netOperatingSecs))
-        : 1;
-      const Q = row.actualQty > 0
-        ? Math.min(1, row.goodQty / row.actualQty)
-        : 1;
-      const availability = Math.round(A * 1000) / 10;
-      const performance   = Math.round(P * 1000) / 10;
-      const quality       = Math.round(Q * 1000) / 10;
-      const oee = Math.round((availability * performance * quality / 10000) * 10) / 10;
+      // Measured from the stroke timestamps (see above), not qty x avg cycle.
+      const actualTimeMins = Math.round(row.runSecs / 6) / 10;
+      void availableTimeSecs; // Required Time only — no longer part of OEE
 
       const rejects = row.actualQty - row.goodQty;
 
@@ -594,6 +755,23 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
         ? Math.round(noOfSheet * compPerSheet * row.actualQty)
         : row.actualQty;
 
+      // OEE from measured time — same as the Production Report page (see oeeFromTimes).
+      const operatingSecs = row.runSecs + row.slowLoadingSecs + row.unloggedStopSecs;
+      const hasStdCT = row.definedCycleTime > 0;
+      const oeeTimes = {
+        operatingSecs,
+        downtimeTotalSecs: totalDowntimeSecs,
+        // Capped at this row's operating time so a wrong (too slow) Standard
+        // CT can't inflate the shift's weighted P.
+        idealSecs: hasStdCT ? Math.min(compQty * row.definedCycleTime, operatingSecs) : 0,
+        perfOperatingSecs: hasStdCT ? operatingSecs : 0,
+      };
+      // Q from the machine GOOD flag here; shift-report.service.js re-runs
+      // oeeFromTimes with the quality-log Accepted count.
+      const goodComp = row.actualQty > 0 ? Math.round((row.goodQty / row.actualQty) * compQty) : 0;
+      const { availability, performance, quality, oee } =
+        oeeFromTimes({ ...oeeTimes, componentQty: compQty, accepted: goodComp });
+
       return {
         srNo: idx + 1,
         date: row.date,
@@ -617,12 +795,17 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
         coOverrunMins:        coSt.overrunMins,
         coOverrunCount:       coSt.overrunCount,
         idleMins,
+        slowLoadingMins: Math.round(row.slowLoadingSecs / 6) / 10,
+        unloggedStopMins: Math.round(row.unloggedStopSecs / 6) / 10,
+        unloggedStopCount: row.unloggedStops.length,
+        unloggedStops: row.unloggedStops,
         rejects,
         lossMins,
-        oee: isNaN(oee) ? 0 : oee,
+        oee,
         availability,
         performance,
         quality,
+        ...oeeTimes,
         idealEnergyWh,
         actualEnergyWh,
         planQtyFromConfig: plannedQty > 0,
@@ -647,7 +830,8 @@ export const aggregateRecords = (records, materials, dateStr, plans = [], shiftN
       stdChangeoverTime: STD_CHANGEOVER_MINS, actualChangeoverTime: 0,
       plannedChangeovers: 0, actualChangeovers: 0, coOverrunMins: 0, coOverrunCount: 0,
       idleMins: 0, rejects: 0, lossMins: 0,
-      oee: 0, availability: 0, performance: 0, quality: 0,
+      oee: null, availability: null, performance: null, quality: null,
+      operatingSecs: 0, downtimeTotalSecs: 0, idealSecs: 0, perfOperatingSecs: 0,
       idealEnergyWh: 0, actualEnergyWh: 0,
       planQtyFromConfig: true,
       isGhost: true,

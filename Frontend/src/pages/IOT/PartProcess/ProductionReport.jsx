@@ -37,27 +37,21 @@ import {
   selectPlans,
   selectShifts,
 } from "../../../redux/slices/masterConfigSlice";
+import { isPunchingPart } from "../../../utils/productionLogic.js";
 import {
-  enrichRecords,
-  detectChangeovers,
-  changeoverStats,
-  parseDurSecs,
-  STD_CHANGEOVER_MINS,
-  isPunchingPart,
-  mergedStateMins,
-} from "../../../utils/productionLogic.js";
-import { mapDbRecord } from "../../../utils/mapDbRecord.js";
+  aggregateRecords,
+  weightedOee,
+  mapWithAbsTimes,
+  selectWindowRecords,
+  datesInRange,
+  fmtYMD,
+} from "../../../utils/partProcessMetrics.js";
 import { PART_PROCESS_API } from "../../../utils/factoryOsClient";
 import { getWrlLogoBase64 } from "../../../utils/reportLogo.js";
 
 /* ==================================================================
  * 1. Date / time helpers
  * ================================================================== */
-const pad = (n) => (n < 10 ? "0" + n : "" + n);
-const fmtYMD = (d) =>
-  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const fmtAbs = (ms, timeStr) =>
-  ms ? `${fmtYMD(new Date(ms))} ${timeStr || ""}`.trim() : timeStr || "—";
 const toDisplayDate = (isoDate) => {
   if (!isoDate) return "-";
   const [y, m, d] = isoDate.split("-");
@@ -70,19 +64,6 @@ const offsetDate = (days) => {
   return fmtYMD(d);
 };
 
-// seconds-of-day from "HH:MM:SS" / "...THH:MM:SS" / "... HH:MM:SS"
-const todSecs = (t) => {
-  if (!t) return null;
-  const s = String(t);
-  let tp = s;
-  if (s.includes("T")) tp = s.split("T")[1];
-  else if (s.length > 10 && s.includes(" ")) tp = s.split(" ")[1];
-  const [h, m, sec] = tp.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return null;
-  return h * 3600 + m * 60 + (sec || 0);
-};
-
-const MACHINE_POWER_KW = 5; // default machine power assumption
 
 /* ==================================================================
  * 2. Tailwind-SAFE colour tokens
@@ -172,411 +153,6 @@ const componentsPerUnit = (materials, model) => {
   return 1;
 };
 
-/* ==================================================================
- * 4. Aggregation: raw records -> per-part summary rows
- * ================================================================== */
-const aggregateRecords = (
-  records,
-  materials,
-  qualityByPartName = {},
-  plans = [],
-  realShiftNames = [],
-  queryDateFrom = null,
-  queryDateTo = null,
-) => {
-  if (!records.length) return [];
-
-  // Enrich first — classifies Downtime >= 5 min as "Idle"
-  // Downtime events do not carry a model. Attribute each stop to the most
-  // recently produced model in the same shift so it affects that model's OEE.
-  const lastModelByShift = new Map();
-  const enriched = [...enrichRecords(records)]
-    .sort((a, b) => (a._absMs ?? 0) - (b._absMs ?? 0))
-    .map((record) => {
-      const shiftKey = record.shift || "__unassigned_shift__";
-      if (record.state === "Production" && record.model) {
-        lastModelByShift.set(shiftKey, record.model);
-        return record;
-      }
-      if (record.state === "Downtime" && !record.model) {
-        const model = lastModelByShift.get(shiftKey);
-        if (model) return { ...record, model };
-      }
-      return record;
-    });
-
-  const map = {};
-  enriched.forEach((r) => {
-    const mat = getMaterialByModel(materials, r.model);
-    const sapCode = mat?.sapCode || r.sapCode || "UNKNOWN";
-    const day = r._prodDay || null;
-    const shift = r.shift || "—";
-    // Group by production day + shift + SAP code — matches how a Plan is
-    // actually scoped (SapCode+MachineName+PlanDate+Shift), instead of
-    // collapsing the whole queried range into one row per part.
-    const key = `${day}|${shift}|${sapCode}`;
-
-    if (!map[key]) {
-      map[key] = {
-        sapCode,
-        model: r.model,
-        shift,
-        itemDescription: mat?.partName || r.model || "-",
-        definedCycleTime: mat?.definedComponentCycleTime || 0,
-        stdChangeoverTime: STD_CHANGEOVER_MINS,
-        dateFrom: day,
-        dateTo: day,
-        startedAtMs: r._absMs ?? null,
-        completedAtMs: r._absMsEnd ?? r._absMs ?? null,
-        startedAt: r.startTime || "",
-        completedAt: r.endTime || r.startTime || "",
-        planQty: 0,
-        actualQty: 0,
-        goodQty: 0,
-        downtimeCount: 0, // brief downtime (<5m)
-        idleCount: 0, // idle (>=5m)
-        cycleSecs: [],
-        productionEvents: 0,
-        rawRecords: [],
-      };
-    }
-
-    const g = map[key];
-    g.rawRecords.push(r);
-    if (
-      r._absMs != null &&
-      (g.startedAtMs == null || r._absMs < g.startedAtMs)
-    ) {
-      g.startedAtMs = r._absMs;
-      g.startedAt = r.startTime || "";
-    }
-    const recordEndMs = r._absMsEnd ?? r._absMs;
-    if (
-      recordEndMs != null &&
-      (g.completedAtMs == null || recordEndMs > g.completedAtMs)
-    ) {
-      g.completedAtMs = recordEndMs;
-      g.completedAt = r.endTime || r.startTime || "";
-    }
-
-    if (r.state === "Production") {
-      g.actualQty += r.qty ?? 0;
-      if (r.quality === "GOOD") g.goodQty += r.qty ?? 0;
-      const dur = parseDurSecs(r.duration);
-      // Only count this as a real cycle sample if it actually produced
-      // something — a Production-state event with 0 parts (e.g. a sync-gap
-      // placeholder covering an outage window) has no completed cycle to
-      // measure, so its duration must not drag the cycle-time average.
-      if (dur > 0 && (r.qty ?? 0) > 0) g.cycleSecs.push(dur);
-      g.productionEvents++;
-    } else if (r.effectiveState === "Idle") {
-      g.idleCount += 1;
-    } else if (r.effectiveState === "Downtime") {
-      g.downtimeCount += 1;
-    }
-  });
-
-  // ---- Resolve planned qty per group, consuming at most one plan each ----
-  // Plans aren't reliably tagged to a real shift (many legacy rows use a
-  // stale value that matches no configured shift — see PlanningConfig's
-  // shift dropdown fix), so an exact date+shift+SAP match is tried first,
-  // falling back to any plan matching only on date+SAP code ("All Shifts"
-  // or an unrecognized legacy value). Each plan is consumed by at most one
-  // group: fanning one plan's qty into every shift that produced the same
-  // part that day would double-count it, so instead a leftover, unmatched
-  // plan becomes its own "planned but not yet produced" row below.
-  // Bounded to the queried date range — otherwise every plan ever entered
-  // (past or far future) would surface here, not just the ones relevant to
-  // what's currently being viewed.
-  const availablePlans = plans
-    .filter((p) => p.status !== false && p.status !== 0)
-    .filter(
-      (p) =>
-        (!queryDateFrom || p.planDate >= queryDateFrom) &&
-        (!queryDateTo || p.planDate <= queryDateTo),
-    )
-    .map((p) => ({ ...p, _used: false }));
-
-  const consumePlan = (day, shift, sapCode) => {
-    let p = availablePlans.find(
-      (c) =>
-        !c._used &&
-        c.sapCode === sapCode &&
-        c.planDate === day &&
-        c.shift === shift,
-    );
-    if (!p) {
-      p = availablePlans.find(
-        (c) =>
-          !c._used &&
-          c.sapCode === sapCode &&
-          c.planDate === day &&
-          (c.shift === "All Shifts" || !realShiftNames.includes(c.shift)),
-      );
-    }
-    if (p) p._used = true;
-    return p;
-  };
-
-  const producedRows = Object.values(map)
-    .filter((row) => row.sapCode !== "UNKNOWN")
-    .map((row, idx) => {
-      const avgCycleSecs =
-        row.cycleSecs.length > 0
-          ? Math.round(
-              row.cycleSecs.reduce((a, b) => a + b, 0) / row.cycleSecs.length,
-            )
-          : row.definedCycleTime;
-
-      const cos = detectChangeovers(row.rawRecords);
-      const coSt = changeoverStats(cos);
-      // Merge overlapping/duplicate Downtime & Idle records before summing —
-      // raw sync data nests a coarse gap-filler record around several
-      // finer-grained sub-records covering the same span, so naive
-      // per-record summation double/triple-counts that overlap.
-      const downtimeSecs = mergedStateMins(row.rawRecords, "Downtime") * 60;
-      const idleSecs = mergedStateMins(row.rawRecords, "Idle") * 60;
-      const downMins = Math.round(downtimeSecs / 60);
-      const idleMins = Math.round(idleSecs / 60);
-      const lossMins = downMins + idleMins + coSt.overrunMins;
-
-      // --- Punching component metrics ---
-      const matForRow = getMaterialByModel(materials, row.model);
-      const punching = isPunchingPart(matForRow);
-      const noOfSheet = Number(matForRow?.noOfSheet) || 0;
-      const compPerSheet = Number(matForRow?.actualComponentsPerSheet) || 0;
-      const loadUnload = Number(matForRow?.pncLoadingUnloading) || 0;
-
-      const sheetCT =
-        punching && noOfSheet > 0
-          ? Math.round((avgCycleSecs / noOfSheet) * 100) / 100
-          : avgCycleSecs;
-      // Actual CT = (machine cycle time + load/unload allowance) spread across
-      // every component produced per machine cycle (comps/sheet × sheets/cycle).
-      const compCT =
-        punching && compPerSheet > 0 && noOfSheet > 0
-          ? Math.round(
-              ((avgCycleSecs + loadUnload) / (compPerSheet * noOfSheet)) * 100,
-            ) / 100
-          : null;
-
-      // Total Components Produced = (sheets × comps/sheet) × machine sheet count
-      const compQty =
-        punching && noOfSheet > 0 && compPerSheet > 0
-          ? Math.round(noOfSheet * compPerSheet * row.actualQty)
-          : row.actualQty;
-
-      // Plan Qty comes from the Planning Configuration upload when available
-      // (matched to this exact date+shift, see consumePlan above); otherwise
-      // falls back to a +5% estimate over components produced.
-      const matchedPlan = consumePlan(row.dateFrom, row.shift, row.sapCode);
-      const plannedQty = matchedPlan ? Number(matchedPlan.targetQty) || 0 : 0;
-      const planQty = plannedQty > 0 ? plannedQty : Math.ceil(compQty * 1.05);
-      const planQtyFromConfig = plannedQty > 0;
-
-      // ============================================================
-      // OEE  — all quantities in COMPONENT units (per spec)
-      // ------------------------------------------------------------
-      //   Actual Component CT  = per-component actual cycle time.
-      //     punching → compCT ; non-punching → machine CT (1 sheet = 1 comp)
-      //   Available Time = Plan Qty       × Defined CT
-      //   Actual Time    = Actual Prod    × Actual CT
-      //
-      //   A% = (Available Time - Downtime) / Available Time
-      //   P% = (Actual Components × Defined CT) / Net Operating Time
-      //   Q% = Accepted Qty  / Actual Qty
-      // ============================================================
-      const actualCompCT = compCT != null ? compCT : avgCycleSecs;
-
-      const availableTimeSecs = planQty * row.definedCycleTime; // Plan Qty × Defined CT
-      const actualTimeSecs = compQty * actualCompCT; // Actual Prod × Actual CT
-      const reqTimeMins = Math.round(availableTimeSecs / 60); // "Required / Available Time"
-      const actualTimeMins = Math.round(actualTimeSecs / 60); // "Actual Time"
-
-      // --- Rejected / Accepted (component units) ---
-      // Prefer the quality-log batch count; fall back to the GOOD flag ratio.
-      const compMultiplier =
-        compQty > 0 && row.actualQty > 0 ? compQty / row.actualQty : 1;
-      const fallbackRejects = Math.round(
-        (row.actualQty - row.goodQty) * compMultiplier,
-      );
-      const logRejects =
-        qualityByPartName[row.itemDescription ?? ""]?.rejected ??
-        qualityByPartName[
-          getMaterialByModel(materials, row.model)?.partName ?? ""
-        ]?.rejected;
-      const rejects = logRejects != null ? logRejects : fallbackRejects;
-      const accepted = Math.max(0, compQty - rejects);
-
-      // Same availability rule as the Dashboard: planned time less every
-      // recorded stop, including stops classified as Idle.
-      const totalDowntimeSecs = downtimeSecs + idleSecs;
-      const totalDowntimeMins = Math.round(totalDowntimeSecs / 60);
-      const A =
-        availableTimeSecs > 0
-          ? Math.max(
-              0,
-              Math.min(
-                1,
-                (availableTimeSecs - totalDowntimeSecs) / availableTimeSecs,
-              ),
-            )
-          : 0;
-      // Performance uses ideal production time divided by the net operating
-      // time, matching the Dashboard OEE calculation.
-      const netOperatingSecs = Math.max(
-        1,
-        availableTimeSecs - totalDowntimeSecs,
-      );
-      const P =
-        row.definedCycleTime > 0
-          ? Math.max(
-              0,
-              Math.min(1, (compQty * row.definedCycleTime) / netOperatingSecs),
-            )
-          : 1;
-      // Q% = Accepted Qty / Actual Qty   (both in component units)
-      const Q = compQty > 0 ? Math.min(1, accepted / compQty) : 1;
-
-      const availability = Math.round(A * 1000) / 10;
-      const performance = Math.round(P * 1000) / 10;
-      const quality = Math.round(Q * 1000) / 10;
-      const oee =
-        Math.round(((availability * performance * quality) / 10000) * 10) / 10;
-
-      const goodComp = accepted;
-
-      // Energy
-      const idealEnergyWh = Math.round(
-        (planQty * row.definedCycleTime * MACHINE_POWER_KW) / 3600,
-      );
-      const actualEnergyWh = Math.round(
-        (row.actualQty * avgCycleSecs * MACHINE_POWER_KW) / 3600,
-      );
-
-      return {
-        srNo: idx + 1,
-        dateFrom: row.dateFrom,
-        dateTo: row.dateTo,
-        date: row.dateFrom, // back-compat
-        startedAt: fmtAbs(row.startedAtMs, row.startedAt),
-        completedAt: fmtAbs(row.completedAtMs, row.completedAt),
-        sapCode: row.sapCode,
-        itemDescription: row.itemDescription,
-        sheetSapCode: matForRow?.sheetSapCode || "",
-        sheetDescription: matForRow?.sheetDescription || "",
-        model: row.model,
-        shift: row.shift,
-        isGhost: false,
-        planQty,
-        planQtyFromConfig,
-        actualQty: row.actualQty, // Sheet Qty
-        isPunching: punching,
-        componentQty: compQty, // PRIMARY production count
-        goodComponentQty: goodComp,
-        componentCycleTime: compCT,
-        reqTimeMins,
-        actualTimeMins,
-        definedCycleTime: row.definedCycleTime,
-        sheetCycleTime: sheetCT,
-        machineCycleSecs: avgCycleSecs,
-        noOfSheet,
-        compPerSheet,
-        loadUnload,
-        stdChangeoverTime: row.stdChangeoverTime,
-        actualChangeoverTime: Math.round(coSt.totalMins * 10) / 10,
-        plannedChangeovers: coSt.count,
-        actualChangeovers: coSt.count,
-        coOverrunMins: coSt.overrunMins,
-        coOverrunCount: coSt.overrunCount,
-        idleMins,
-        downMins,
-        totalDowntimeMins,
-        rejects,
-        accepted,
-        lossMins,
-        oee: isNaN(oee) ? 0 : oee,
-        availability,
-        performance,
-        quality,
-        idealEnergyWh,
-        actualEnergyWh,
-        // OEE breakdown inputs (component units) — surfaced in the UI
-        actualCompCT,
-        availableTimeSecs,
-        actualTimeSecs,
-        netOperatingSecs,
-        downtimeSecs,
-        idleSecs,
-        goodQty: row.goodQty,
-      };
-    });
-
-  // ---- Plans with no matching actual production become their own rows —
-  // "planned, not yet produced" — instead of being silently dropped or
-  // folded into another part's numbers. Every field the table can't know
-  // without actual data stays zeroed/blank; `isGhost` lets the table render
-  // those as "—"/"Not Stated" instead of misleading zeros.
-  const ghostRows = availablePlans
-    .filter((p) => !p._used)
-    .map((p, i) => ({
-      srNo: producedRows.length + i + 1,
-      dateFrom: p.planDate,
-      dateTo: p.planDate,
-      date: p.planDate,
-      startedAt: "Not Stated",
-      completedAt: "",
-      sapCode: p.sapCode,
-      itemDescription: p.partName || p.sapCode,
-      sheetSapCode: "",
-      sheetDescription: "",
-      model: null,
-      shift: p.shift,
-      isGhost: true,
-      planQty: Number(p.targetQty) || 0,
-      planQtyFromConfig: true,
-      actualQty: 0,
-      isPunching: false,
-      componentQty: 0,
-      goodComponentQty: 0,
-      componentCycleTime: null,
-      reqTimeMins: 0,
-      actualTimeMins: 0,
-      definedCycleTime: 0,
-      sheetCycleTime: 0,
-      machineCycleSecs: 0,
-      noOfSheet: 0,
-      compPerSheet: 0,
-      loadUnload: 0,
-      stdChangeoverTime: STD_CHANGEOVER_MINS,
-      actualChangeoverTime: 0,
-      plannedChangeovers: 0,
-      actualChangeovers: 0,
-      coOverrunMins: 0,
-      coOverrunCount: 0,
-      idleMins: 0,
-      downMins: 0,
-      totalDowntimeMins: 0,
-      rejects: 0,
-      accepted: 0,
-      lossMins: 0,
-      oee: 0,
-      availability: 0,
-      performance: 0,
-      quality: 0,
-      idealEnergyWh: 0,
-      actualEnergyWh: 0,
-      actualCompCT: 0,
-      availableTimeSecs: 0,
-      actualTimeSecs: 0,
-      netOperatingSecs: 0,
-      downtimeSecs: 0,
-      idleSecs: 0,
-      goodQty: 0,
-    }));
-
-  return [...producedRows, ...ghostRows];
-};
 
 /* ==================================================================
  * 5. Reusable presentational pieces
@@ -670,6 +246,9 @@ const Delta = ({ actual, plan }) => {
  * source of truth (no more duplicated header/cell/CSV definitions).
  * ================================================================== */
 const safePct = (num, den) => (den > 0 ? Math.min(100, (num / den) * 100) : 0);
+// null = not computable (no production / no Standard CT) → "—", never a fake 0%.
+const fmtPct = (v) => (v == null ? "—" : `${v}%`);
+const mins1 = (secs) => Math.round((secs || 0) / 6) / 10;
 
 const buildColumns = (materials, showFormula) => [
   {
@@ -707,6 +286,14 @@ const buildColumns = (materials, showFormula) => [
     group: "info",
     sortable: true,
     align: "left",
+    // "YYYY-MM-DD HH:MM:SS" sorts chronologically as text; planned-but-not-
+    // produced rows ("Not Stated") get a far-future date so they sort after
+    // every produced row (a symbol like "~" sorts BEFORE digits under
+    // localeCompare, which put them at the top).
+    sortVal: (r) =>
+      r.isGhost || !/^\d{4}-\d{2}-\d{2}/.test(r.startedAt || "")
+        ? "9999-12-31 23:59:59"
+        : r.startedAt,
     cell: (r) => (
       <span className="text-[11px] font-mono text-slate-600 whitespace-nowrap">
         {r.startedAt || "-"}
@@ -902,6 +489,98 @@ const buildColumns = (materials, showFormula) => [
     csv: (r) => r.totalDowntimeMins,
   },
   {
+    key: "slowLoadingMins",
+    label: "Slow Loading",
+    group: "time",
+    sortable: true,
+    align: "center",
+    cell: (r) => (
+      <div className="text-center">
+        <span
+          className={`font-mono font-semibold ${r.slowLoadingMins > 0 ? "text-amber-600" : "text-slate-400"}`}
+        >
+          {r.slowLoadingMins} min
+        </span>
+        {showFormula && (
+          <div className="text-[9px] font-mono text-slate-400 whitespace-nowrap">
+            gaps ≤ 1 min, beyond {r.loadUnload}s allowance
+          </div>
+        )}
+      </div>
+    ),
+    csv: (r) => r.slowLoadingMins,
+  },
+  {
+    key: "unloggedStopMins",
+    label: "Minor Stops",
+    group: "time",
+    sortable: true,
+    align: "center",
+    cell: (r) => (
+      <div
+        className="text-center"
+        title={
+          r.unloggedStops?.length
+            ? r.unloggedStops
+                .map((s) => `${s.from} → ${s.to}  (${s.mins} min)`)
+                .join("\n")
+            : undefined
+        }
+      >
+        <span
+          className={`font-mono font-semibold ${r.unloggedStopMins > 0 ? "text-orange-600" : "text-slate-400"}`}
+        >
+          {r.unloggedStopMins} min
+        </span>
+        {r.unloggedStopCount > 0 && (
+          <div className="text-[9px] font-mono text-slate-400 whitespace-nowrap">
+            {r.unloggedStopCount} stop{r.unloggedStopCount > 1 ? "s" : ""} · hover for times
+          </div>
+        )}
+      </div>
+    ),
+    csv: (r) => r.unloggedStopMins,
+  },
+  {
+    key: "totalTimeMins",
+    label: "Total Time",
+    group: "time",
+    sortable: true,
+    align: "center",
+    cell: (r) => (
+      <div className="text-center">
+        <span className="font-mono font-bold text-slate-700">
+          {r.totalTimeMins} min
+        </span>
+        {showFormula && (
+          <div className="text-[9px] font-mono text-slate-400 whitespace-nowrap">
+            {r.actualTimeMins} + {r.totalDowntimeMins} + {r.slowLoadingMins} +{" "}
+            {r.unloggedStopMins}
+          </div>
+        )}
+      </div>
+    ),
+    csv: (r) => r.totalTimeMins,
+  },
+  {
+    key: "unloggedStopTimes",
+    label: "Minor Stop Times",
+    group: "time",
+    sortable: false,
+    align: "left",
+    cell: (r) => (
+      <span className="text-[10px] font-mono text-slate-500 whitespace-pre-line">
+        {r.unloggedStops?.length
+          ? r.unloggedStops.map((s) => `${s.from}–${s.to} (${s.mins})`).join("\n")
+          : "—"}
+      </span>
+    ),
+    csv: (r) =>
+      (r.unloggedStops || [])
+        .map((s) => `${s.from}-${s.to} (${s.mins} min)`)
+        .join("; "),
+  },
+  {
     key: "definedCycleTime",
     label: "Standard CT",
     group: "ct",
@@ -1000,15 +679,15 @@ const buildColumns = (materials, showFormula) => [
     align: "center",
     cell: (r) => (
       <div className="text-center font-mono font-semibold text-slate-600">
-        {r.availability}%
-        {showFormula && (
+        {fmtPct(r.availability)}
+        {showFormula && r.availability != null && (
           <div className="text-[9px] font-mono text-slate-400 whitespace-nowrap">
-            ({r.reqTimeMins} - {r.totalDowntimeMins}) / {r.reqTimeMins} x 100
+            {mins1(r.operatingSecs)} / ({mins1(r.operatingSecs)} + {mins1(r.downtimeTotalSecs)}) x 100
           </div>
         )}
       </div>
     ),
-    csv: (r) => r.availability,
+    csv: (r) => r.availability ?? "",
   },
   {
     key: "performance",
@@ -1018,16 +697,18 @@ const buildColumns = (materials, showFormula) => [
     align: "center",
     cell: (r) => (
       <div className="text-center font-mono font-semibold text-slate-600">
-        {r.performance}%
-        {showFormula && (
+        {fmtPct(r.performance)}
+        {showFormula && r.performance != null && (
           <div className="text-[9px] font-mono text-slate-400 whitespace-nowrap">
-            ({r.componentQty} x {r.definedCycleTime}) / (({r.reqTimeMins} -{" "}
-            {r.totalDowntimeMins}) x 60) x 100
+            ({r.componentQty} x {r.definedCycleTime}s) / {mins1(r.operatingSecs)} min x 100
           </div>
+        )}
+        {r.performance == null && r.componentQty > 0 && (
+          <div className="text-[9px] text-slate-400 whitespace-nowrap">no Standard CT</div>
         )}
       </div>
     ),
-    csv: (r) => r.performance,
+    csv: (r) => r.performance ?? "",
   },
   {
     key: "quality",
@@ -1037,15 +718,15 @@ const buildColumns = (materials, showFormula) => [
     align: "center",
     cell: (r) => (
       <div className="text-center font-mono font-semibold text-slate-600">
-        {r.quality}%
-        {showFormula && (
+        {fmtPct(r.quality)}
+        {showFormula && r.quality != null && (
           <div className="text-[9px] font-mono text-slate-400 whitespace-nowrap">
             {r.accepted} / {r.componentQty} x 100
           </div>
         )}
       </div>
     ),
-    csv: (r) => r.quality,
+    csv: (r) => r.quality ?? "",
   },
   {
     key: "oee",
@@ -1054,7 +735,10 @@ const buildColumns = (materials, showFormula) => [
     sortable: true,
     always: true,
     align: "center",
-    cell: (r) => (
+    cell: (r) =>
+      r.oee == null ? (
+        <span className="text-slate-300 text-xs">—</span>
+      ) : (
       <div className="text-center">
         <div
           className={`inline-flex flex-col items-center px-2.5 py-1 rounded-lg border ${oeeBgColor(r.oee)}`}
@@ -1078,7 +762,7 @@ const buildColumns = (materials, showFormula) => [
         )}
       </div>
     ),
-    csv: (r) => r.oee,
+    csv: (r) => r.oee ?? "",
   },
 ];
 
@@ -1113,20 +797,22 @@ const AGG_SUM = new Set([
   "reqTimeMins",
   "actualTimeMins",
   "totalDowntimeMins",
+  "slowLoadingMins",
+  "unloggedStopMins",
+  "totalTimeMins",
   "accepted",
   "rejected",
 ]);
 const AGG_AVG = new Set(["availability", "performance", "quality", "oee"]);
 
+
 const computeTotals = (rows, columns) => {
   const out = {};
+  const weighted = weightedOee(rows);
   columns.forEach((c) => {
     if (AGG_SUM.has(c.key))
       out[c.key] = rows.reduce((s, r) => s + (Number(c.csv(r)) || 0), 0);
-    else if (AGG_AVG.has(c.key))
-      out[c.key] = rows.length
-        ? rows.reduce((s, r) => s + (Number(c.csv(r)) || 0), 0) / rows.length
-        : 0;
+    else if (AGG_AVG.has(c.key)) out[c.key] = weighted[c.key];
     else out[c.key] = null;
   });
   return out;
@@ -1134,7 +820,8 @@ const computeTotals = (rows, columns) => {
 const fmtTotal = (c, totals, first) => {
   if (first) return "TOTAL / AVG";
   if (AGG_SUM.has(c.key)) return Math.round(totals[c.key]).toLocaleString();
-  if (AGG_AVG.has(c.key)) return `${totals[c.key].toFixed(1)}%`;
+  if (AGG_AVG.has(c.key))
+    return totals[c.key] == null ? "—" : `${Number(totals[c.key]).toFixed(1)}%`;
   return "";
 };
 const reportMeta = (start, end) => ({
@@ -1361,8 +1048,9 @@ const PartProcessProductionReport = () => {
 
   // Table controls
   const [search, setSearch] = useState("");
-  const [sortKey, setSortKey] = useState("componentQty");
-  const [sortDir, setSortDir] = useState("desc");
+  // Default: production order — the part made first is at the top.
+  const [sortKey, setSortKey] = useState("startedAt");
+  const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   // Sheet Qty + Sheet CT hidden by default; toggle on from the Columns menu.
@@ -1371,6 +1059,7 @@ const PartProcessProductionReport = () => {
     sheetCycleTime: true,
     sheetSapCode: true,
     sheetDescription: true,
+    unloggedStopTimes: true,
   });
   const [colMenuOpen, setColMenuOpen] = useState(false);
   // Formula breakdown subtext under OEE/CT/Plan Qty cells — off by default to
@@ -1413,61 +1102,26 @@ const PartProcessProductionReport = () => {
       // The set of dates to query must still be the raw calendar span of
       // [startMs, endMs), not a production-day-shifted range — otherwise the
       // tail's (correct) EventDate is never queried and silently drops.
-      const dates = [];
-      const cur = new Date(startMs);
-      cur.setHours(0, 0, 0, 0);
-      const last = new Date(endMs - 1000);
-      last.setHours(0, 0, 0, 0);
-      while (cur <= last) {
-        dates.push(fmtYMD(cur));
-        cur.setDate(cur.getDate() + 1);
-      }
+      const dates = datesInRange(startMs, endMs);
 
       const res = await axios.get(`${PART_PROCESS_API}/records-range`, {
         params: { startDate: dates[0], endDate: dates[dates.length - 1] },
         withCredentials: true,
       });
       const allRows = res.data?.data ?? [];
+      const allRaw = allRows.map((r) => {
+        const date = String(r.EventDate).slice(0, 10);
+        return { _fetchDate: date, _calDate: date, ...r };
+      });
 
-      const allMapped = [];
-      const allRaw = [];
-
-      for (const date of dates) {
-        const raw = allRows.filter(
-          (r) => String(r.EventDate).slice(0, 10) === date,
-        );
-        raw.forEach((r) => {
-          allRaw.push({ _fetchDate: date, _calDate: date, ...r });
-        });
-
-        const midnight = new Date(date + "T00:00:00").getTime();
-        const mapped = raw
-          .map((r, i) => ({ ...mapDbRecord(r, i), eventDate: date }))
-          .map((r) => {
-            const tod = todSecs(r.startTime);
-            const todEnd = todSecs(r.endTime);
-            const absMs = tod === null ? null : midnight + tod * 1000;
-            let absMsEnd = null;
-            if (absMs !== null && todEnd !== null) {
-              const sm = new Date(absMs);
-              sm.setHours(0, 0, 0, 0);
-              absMsEnd = sm.getTime() + todEnd * 1000;
-              if (absMsEnd < absMs) absMsEnd += 86400000;
-            }
-            return { ...r, _prodDay: date, _absMs: absMs, _absMsEnd: absMsEnd };
-          });
-        allMapped.push(...mapped);
-      }
-
-      const filtered = allMapped
-        .filter(
-          (r) =>
-            r._absMs !== null &&
-            r._absMs >= startMs &&
-            r._absMs < endMs &&
-            parseDurSecs(r.duration) <= 86400,
-        )
-        .sort((a, b) => b._absMs - a._absMs);
+      // Shared window rule (utils/partProcessMetrics.js): records that start
+      // in [startMs, endMs), downtime crossing an edge clipped to it.
+      const filtered = selectWindowRecords(
+        mapWithAbsTimes(allRows),
+        startMs,
+        endMs,
+        shifts,
+      ).sort((a, b) => b._absMs - a._absMs);
 
       setRecords(filtered);
       setRawRecords(allRaw);
@@ -1495,7 +1149,7 @@ const PartProcessProductionReport = () => {
     } finally {
       setLoadFn(false);
     }
-  }, []);
+  }, [shifts]);
 
   const handleQuery = () => {
     if (!startTime || !endTime) {
@@ -1644,15 +1298,6 @@ const PartProcessProductionReport = () => {
   const totals = useMemo(() => {
     const rows = searchedRows;
     const sum = (f) => rows.reduce((s, r) => s + f(r), 0);
-    // Rows with zero actual components — ghost rows ("planned, not yet
-    // produced") and any row whose only activity was a downtime event
-    // attributed to a model that never actually ran — have no real OEE to
-    // average in; including their 0% would drag the average down as if
-    // they were badly-performing production instead of simply not having
-    // started.
-    const producedRows = rows.filter((r) => r.componentQty > 0);
-    const n = producedRows.length || 1;
-    const sumProduced = (f) => producedRows.reduce((s, r) => s + f(r), 0);
     return {
       planQty: sum((r) => r.planQty),
       componentQty: sum((r) => r.componentQty),
@@ -1661,11 +1306,13 @@ const PartProcessProductionReport = () => {
       accepted: sum((r) => r.accepted),
       lossMins: sum((r) => r.lossMins),
       totalDowntimeMins: sum((r) => r.totalDowntimeMins),
+      slowLoadingMins: sum((r) => r.slowLoadingMins),
+      unloggedStopMins: sum((r) => r.unloggedStopMins),
+      totalTimeMins: sum((r) => r.totalTimeMins),
       idleMins: sum((r) => r.idleMins),
-      availability: (sumProduced((r) => r.availability) / n).toFixed(1),
-      performance: (sumProduced((r) => r.performance) / n).toFixed(1),
-      quality: (sumProduced((r) => r.quality) / n).toFixed(1),
-      oee: (sumProduced((r) => r.oee) / n).toFixed(1),
+      // Time-weighted shift/period OEE (see weightedOee), not an average of
+      // row percentages.
+      ...weightedOee(rows),
       idealEnergyWh: sum((r) => r.idealEnergyWh),
       actualEnergyWh: sum((r) => r.actualEnergyWh),
     };
@@ -1747,9 +1394,21 @@ const PartProcessProductionReport = () => {
               tone="amber"
             />
             <StatCard
+              icon={FiClock}
+              label="Minor Stops"
+              value={`${Math.round(totals.unloggedStopMins)} min`}
+              sub={`+ ${Math.round(totals.slowLoadingMins)} min slow loading`}
+              tone="amber"
+            />
+            <StatCard
               icon={FiActivity}
-              label="Avg OEE"
-              value={`${totals.oee}%`}
+              label="OEE"
+              value={totals.oee == null ? "—" : `${totals.oee}%`}
+              sub={
+                totals.availability == null
+                  ? undefined
+                  : `A ${totals.availability}% · P ${totals.performance ?? "—"}% · Q ${totals.quality ?? "—"}%`
+              }
               tone="emerald"
             />
           </div>

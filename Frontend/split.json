@@ -1,0 +1,111 @@
+{
+ "rows": [
+  {
+   "bucket": "Run (machine cycle)",
+   "minutes": 318.8
+  },
+  {
+   "bucket": "Loading/unloading within allowance",
+   "minutes": 83.9
+  },
+  {
+   "bucket": "Loading/unloading OVER allowance",
+   "minutes": 20.2
+  },
+  {
+   "bucket": "Micro-stop 1-5 min (not logged)",
+   "minutes": 25.5
+  },
+  {
+   "bucket": "Downtime (logged)",
+   "minutes": 237.3
+  },
+  {
+   "bucket": "Changeover (part change, not logged)",
+   "minutes": 4.2
+  },
+  {
+   "bucket": "Idle > 5 min (not logged)",
+   "minutes": 0.1
+  },
+  {
+   "bucket": "Scheduled break (logged)",
+   "minutes": 30
+  },
+  {
+   "bucket": "No data (before first / after last stroke)",
+   "minutes": 0.1
+  }
+ ],
+ "blocks": [
+  {
+   "from": "08:00:00",
+   "to": "08:20:05",
+   "min": 20.1,
+   "type": "Downtime (logged)"
+  },
+  {
+   "from": "08:24:42",
+   "to": "08:28:41",
+   "min": 4,
+   "type": "Micro-stop 1-5 min (not logged)"
+  },
+  {
+   "from": "09:49:24",
+   "to": "09:51:54",
+   "min": 2.5,
+   "type": "Micro-stop 1-5 min (not logged)"
+  },
+  {
+   "from": "12:00:00",
+   "to": "12:30:00",
+   "min": 30,
+   "type": "Scheduled break (logged)"
+  },
+  {
+   "from": "12:30:00",
+   "to": "12:38:19",
+   "min": 8.3,
+   "type": "Downtime (logged)"
+  },
+  {
+   "from": "13:02:32",
+   "to": "13:10:45",
+   "min": 8.2,
+   "type": "Downtime (logged)"
+  },
+  {
+   "from": "14:34:12",
+   "to": "14:37:53",
+   "min": 3.7,
+   "type": "Micro-stop 1-5 min (not logged)"
+  },
+  {
+   "from": "15:25:26",
+   "to": "15:29:20",
+   "min": 3.9,
+   "type": "Changeover (part change, not logged)"
+  },
+  {
+   "from": "15:32:38",
+   "to": "15:35:09",
+   "min": 2.5,
+   "type": "Micro-stop 1-5 min (not logged)"
+  },
+  {
+   "from": "16:28:32",
+   "to": "16:30:41",
+   "min": 2.1,
+   "type": "Micro-stop 1-5 min (not logged)"
+  },
+  {
+   "from": "16:39:19",
+   "to": "20:00:00",
+   "min": 200.7,
+   "type": "Downtime (logged)"
+  }
+ ],
+ "placeholders": [
+  "12:00:00-11:58:21 1143139-D-TOP-LID-P6 qty 1"
+ ]
+}

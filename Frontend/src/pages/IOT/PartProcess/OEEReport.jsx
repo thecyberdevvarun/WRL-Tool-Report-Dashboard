@@ -21,9 +21,9 @@ import {
 import DateTimePicker from "../../../components/ui/DateTimePicker";
 import {
   selectMaterials, selectShifts, getMaterialByModel,
-  shiftPlannedProductionMins, toMins,
+  shiftPlannedProductionMins,
 } from "../../../redux/slices/masterConfigSlice";
-import { mapDbRecord } from "../../../utils/mapDbRecord.js";
+import { mapWithAbsTimes, selectWindowRecords, datesInRange } from "../../../utils/partProcessMetrics.js";
 import { enrichRecords } from "../../../utils/productionLogic.js";
 import { PART_PROCESS_API } from "../../../utils/factoryOsClient";
 import { computeOEE } from "./usePartProcessOEE";
@@ -44,16 +44,6 @@ const toDisplayDate = (s) => {
   const [y, m, d] = s.split("-");
   return `${d}-${m}-${y}`;
 };
-const todSecs = (t) => {
-  if (!t) return null;
-  let tp = String(t);
-  if (tp.includes("T")) tp = tp.split("T")[1];
-  else if (tp.length > 10 && tp.includes(" ")) tp = tp.split(" ")[1];
-  const [h, m, sec] = tp.split(":").map(Number);
-  if (isNaN(h) || isNaN(m)) return null;
-  return h * 3600 + m * 60 + (sec || 0);
-};
-
 /* ── OEE colour helpers ── */
 const oeeText = (v) => v >= 85 ? "text-emerald-600" : v >= 65 ? "text-amber-500" : "text-rose-500";
 const oeeBg   = (v) => v >= 85 ? "bg-emerald-50 border-emerald-200" : v >= 65 ? "bg-amber-50 border-amber-200" : "bg-rose-50 border-rose-200";
@@ -185,6 +175,7 @@ const PartProcessOEEReport = () => {
   const materials    = useSelector(selectMaterials);
   const allShifts    = useSelector(selectShifts);
   const configShifts = useMemo(() => allShifts.filter(s => s.status), [allShifts]);
+  const realShiftNames = useMemo(() => configShifts.map(s => s.shiftName), [configShifts]);
 
   const [startTime,    setStartTime]    = useState(`${todayStr()} 08:00`);
   const [endTime,      setEndTime]      = useState(`${todayStr()} 20:00`);
@@ -230,19 +221,12 @@ const PartProcessOEEReport = () => {
     }
     setLoadFn(true); setRecords([]); setQualityLogs([]);
     try {
-      const dayStartSec = configShifts.length
-        ? Math.min(...configShifts.map(s => toMins(s.startTime))) * 60
-        : 0;
-
-      // EventDate in the DB is a plain calendar-date tag, not shift-adjusted
-      // — an overnight shift's post-midnight tail is stored under the NEXT
-      // calendar date. Query the raw calendar span of [startMs, endMs), not
-      // a production-day-shifted range, or that tail's EventDate never gets
-      // queried and silently drops.
-      const dates = [];
-      const cur  = new Date(startMs);      cur.setHours(0, 0, 0, 0);
-      const last = new Date(endMs - 1000); last.setHours(0, 0, 0, 0);
-      while (cur <= last) { dates.push(fmtYMD(cur)); cur.setDate(cur.getDate() + 1); }
+      // Shared window rule (utils/partProcessMetrics.js), same as the
+      // Production Report: EventDate + StartTime, records starting in
+      // [startMs, endMs), downtime crossing an edge clipped. (This page used
+      // to push every event before 08:00 a day forward, which suits the old
+      // production-day EventDate but not the calendar EventDate in the DB.)
+      const dates = datesInRange(startMs, endMs);
 
       const res = await axios.get(`${PART_PROCESS_API}/records-range`, {
         params: { startDate: dates[0], endDate: dates[dates.length - 1] },
@@ -250,22 +234,7 @@ const PartProcessOEEReport = () => {
       });
       const allRows = res.data?.data ?? [];
 
-      const allMapped = [];
-      for (const date of dates) {
-        const raw = allRows.filter(r => String(r.EventDate).slice(0, 10) === date);
-        const midnight = new Date(date + "T00:00:00").getTime();
-        const mapped = raw.map((r, i) => {
-          const rec = { ...mapDbRecord(r, i), eventDate: date };
-          const tod = todSecs(rec.startTime);
-          const absMs = tod === null ? null
-            : midnight + (tod < dayStartSec ? 86400000 : 0) + tod * 1000;
-          return { ...rec, _prodDay: date, _absMs: absMs };
-        });
-        allMapped.push(...mapped);
-      }
-
-      const filtered = allMapped
-        .filter(r => r._absMs !== null && r._absMs >= startMs && r._absMs < endMs)
+      const filtered = selectWindowRecords(mapWithAbsTimes(allRows), startMs, endMs, configShifts)
         .sort((a, b) => b._absMs - a._absMs);
 
       setRecords(enrichRecords(filtered));
@@ -335,36 +304,33 @@ const PartProcessOEEReport = () => {
   const applyQLog = useCallback((base, rejected) => {
     if (!rejected || rejected <= 0 || base.qty === 0) return base;
     const good = Math.max(0, base.qty - rejected);
-    const Q    = Math.min(100, Math.round((good / base.qty) * 100));
-    const OEE  = Math.round((base.A / 100) * (base.P / 100) * (Q / 100) * 100);
+    const Q    = Math.min(100, Math.round((good / base.qty) * 1000) / 10);
+    const OEE  = Math.round((base.A / 100) * (base.P / 100) * (Q / 100) * 1000) / 10;
     return { ...base, good, bad: rejected, Q, OEE, qUnverified: false };
   }, []);
 
   const overall = useMemo(() => {
-    const prod = filtered.filter(r => r.state === "Production");
-    const down = filtered.filter(r => r.state === "Downtime");
-    const base = computeOEE({ prodRecords: prod, downRecords: down, plannedMins: queryPlannedMins, materials });
+    const base = computeOEE({ records: filtered, plannedMins: queryPlannedMins, materials, realShiftNames });
     const totalRejected = qualityLogs.reduce((s, l) => s + parseInt(l.RejectedQty || 0, 10), 0);
     return applyQLog(base, totalRejected);
-  }, [filtered, queryPlannedMins, materials, qualityLogs, applyQLog]);
+  }, [filtered, queryPlannedMins, materials, qualityLogs, applyQLog, realShiftNames]);
 
   const dailyOEE = useMemo(() => {
     const days = {};
     filtered.forEach(r => {
       const day = r._prodDay || r.eventDate;
       if (!day) return;
-      if (!days[day]) days[day] = { prod: [], down: [] };
-      if (r.state === "Production") days[day].prod.push(r);
-      else if (r.state === "Downtime") days[day].down.push(r);
+      if (!days[day]) days[day] = [];
+      days[day].push(r);
     });
     return Object.entries(days)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, { prod, down }]) => {
-        const base     = computeOEE({ prodRecords: prod, downRecords: down, plannedMins: perDayPlannedMins, materials });
+      .map(([date, dayRecords]) => {
+        const base     = computeOEE({ records: dayRecords, plannedMins: perDayPlannedMins, materials, realShiftNames });
         const rejected = qualityByDate[date] ?? 0;
         return { date, ...applyQLog(base, rejected) };
       });
-  }, [filtered, perDayPlannedMins, materials, qualityByDate, applyQLog]);
+  }, [filtered, perDayPlannedMins, materials, qualityByDate, applyQLog, realShiftNames]);
 
   const modelOEE = useMemo(() => {
     const byModel = {};

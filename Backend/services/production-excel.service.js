@@ -8,6 +8,7 @@
  * server-only layout.
  */
 import ExcelJS from "exceljs";
+import { weightedOee } from "../utils/production-logic.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -54,6 +55,13 @@ const PRODUCTION_COLUMNS = [
   { key: "reqTimeMins", label: "Required Time", group: "time", align: "center", value: (r) => r.reqTimeMins },
   { key: "actualTimeMins", label: "Actual Time", group: "time", align: "center", value: (r) => r.actualTimeMins },
   { key: "totalDowntimeMins", label: "Downtime", group: "time", align: "center", value: (r) => r.totalDowntimeMins },
+  { key: "slowLoadingMins", label: "Slow Loading", group: "time", align: "center", value: (r) => r.slowLoadingMins ?? 0 },
+  { key: "unloggedStopMins", label: "Minor Stops", group: "time", align: "center", value: (r) => r.unloggedStopMins ?? 0 },
+  { key: "totalTimeMins", label: "Total Time", group: "time", align: "center", value: (r) => r.totalTimeMins ?? 0 },
+  {
+    key: "unloggedStopTimes", label: "Minor Stop Times", group: "time", align: "left",
+    value: (r) => (r.unloggedStops || []).map((s) => `${s.from}-${s.to} (${s.mins} min)`).join("; "),
+  },
   { key: "definedCycleTime", label: "Standard CT", group: "ct", align: "center", value: (r) => r.definedCycleTime },
   { key: "sheetCycleTime", label: "Sheet CT", group: "ct", align: "center", value: (r) => r.sheetCycleTime },
   { key: "componentCycleTime", label: "Actual CT", group: "ct", align: "center", value: (r) => r.componentCycleTime ?? "" },
@@ -65,7 +73,7 @@ const PRODUCTION_COLUMNS = [
   { key: "oee", label: "OEE (%)", group: "oee", align: "center", value: (r) => r.oee },
 ];
 
-const AGG_SUM = new Set(["planQty", "componentQty", "actualQty", "sheetWeightKg", "scrapWeightKg", "reqTimeMins", "actualTimeMins", "totalDowntimeMins", "accepted", "rejected"]);
+const AGG_SUM = new Set(["planQty", "componentQty", "actualQty", "sheetWeightKg", "scrapWeightKg", "reqTimeMins", "actualTimeMins", "totalDowntimeMins", "slowLoadingMins", "unloggedStopMins", "totalTimeMins", "accepted", "rejected"]);
 const AGG_AVG = new Set(["availability", "performance", "quality", "oee"]);
 
 // Matches the Production Report page's default hiddenCols state — those
@@ -74,6 +82,7 @@ const AGG_AVG = new Set(["availability", "performance", "quality", "oee"]);
 // produce for a subscriber who never touched the column-visibility menu.
 const DEFAULT_HIDDEN_KEYS = new Set([
   "actualQty", "sheetCycleTime", "sheetSapCode", "sheetDescription", "sheetWeightKg", "scrapWeightKg",
+  "unloggedStopTimes",
 ]);
 export const VISIBLE_PRODUCTION_COLUMNS = PRODUCTION_COLUMNS.filter((c) => !DEFAULT_HIDDEN_KEYS.has(c.key));
 
@@ -94,16 +103,12 @@ const groupSpans = (columns) => {
 // duplicating the sum/average rules.
 export const computeProductionTotals = (rows) => {
   const out = {};
-  // Rows with zero actual components — ghost rows ("planned, not yet
-  // produced" — see aggregateRecords) and any row whose only activity was a
-  // downtime event attributed to a model that never actually ran — have no
-  // real OEE to average in; including their 0% would drag the average down
-  // as if they were badly-performing production instead of simply not
-  // having started.
-  const producedRows = rows.filter((r) => r.componentQty > 0);
+  // A/P/Q/OEE: time-weighted over the rows (same as the page's TOTAL row),
+  // not an average of row percentages. null = not computable.
+  const weighted = weightedOee(rows);
   VISIBLE_PRODUCTION_COLUMNS.forEach((c) => {
     if (AGG_SUM.has(c.key)) out[c.key] = rows.reduce((s, r) => s + (Number(c.value(r)) || 0), 0);
-    else if (AGG_AVG.has(c.key)) out[c.key] = producedRows.length ? producedRows.reduce((s, r) => s + (Number(c.value(r)) || 0), 0) / producedRows.length : 0;
+    else if (AGG_AVG.has(c.key)) out[c.key] = weighted[c.key];
   });
   return out;
 };
@@ -195,7 +200,7 @@ export const buildProductionReportExcel = async ({ title, subtitle, rows }) => {
     const cell = footRow.getCell(i + 1);
     if (i === 0) cell.value = "TOTAL / AVG";
     else if (AGG_SUM.has(c.key)) cell.value = Math.round(totals[c.key]);
-    else if (AGG_AVG.has(c.key)) cell.value = `${totals[c.key].toFixed(1)}%`;
+    else if (AGG_AVG.has(c.key)) cell.value = totals[c.key] == null ? "—" : `${Number(totals[c.key]).toFixed(1)}%`;
     cell.font = { bold: true, color: { argb: "FF1E293B" } };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
     cell.alignment = { horizontal: c.align === "center" ? "center" : "left" };

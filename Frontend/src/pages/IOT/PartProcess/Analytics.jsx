@@ -117,8 +117,6 @@ const PartProcessAnalytics = () => {
     const cos = [];
     Object.keys(byDate).sort().forEach((date) => {
       const dayRecords = byDate[date];
-      const prod = dayRecords.filter((r) => r.state === "Production");
-      const down = dayRecords.filter((r) => r.state === "Downtime");
       // Each day resolves its OWN shift timing (resolveShiftAsOf) rather
       // than today's live ShiftConfigs — otherwise every day in the trend
       // used today's shift durations even if timing changed partway
@@ -126,7 +124,9 @@ const PartProcessAnalytics = () => {
       const plannedMins = shifts.length > 0
         ? shifts.reduce((s, sh) => s + shiftPlannedProductionMins(resolveShiftAsOf(shiftHistory, sh.id, date, sh)), 0)
         : 1440;
-      const oee  = computeOEE({ prodRecords: prod, downRecords: down, plannedMins, materials });
+      // Full day's records (incl. breaks) — same shared calculation as the
+      // Production Report.
+      const oee  = computeOEE({ records: dayRecords, plannedMins, materials, realShiftNames: shifts.map((s) => s.shiftName) });
       const dayCos = detectChangeovers(dayRecords, undefined, null);
       const coS = changeoverStats(dayCos);
       days.push({ date, ...oee, coCount: coS.count, coMins: coS.totalMins });
@@ -176,9 +176,7 @@ const PartProcessAnalytics = () => {
       (byShift[key] ??= []).push(r);
     });
     return Object.entries(byShift).map(([name, recs]) => {
-      const prod = recs.filter((r) => r.state === "Production");
-      const down = recs.filter((r) => r.state === "Downtime");
-      const oee  = computeOEE({ prodRecords: prod, downRecords: down, plannedMins: 1, materials });
+      const oee  = computeOEE({ records: recs, plannedMins: 1, materials, realShiftNames: shifts.map((s) => s.shiftName) });
       const cfg  = shifts.find((s) => s.shiftName === name);
       return { name, color: cfg?.color || "#64748b", ...oee };
     }).sort((a, b) => b.qty - a.qty);

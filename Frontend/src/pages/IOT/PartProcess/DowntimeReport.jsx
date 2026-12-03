@@ -20,6 +20,7 @@ import DateTimePicker from "../../../components/ui/DateTimePicker";
 import toast from "react-hot-toast";
 import axios from "axios";
 import { mapDbRecord } from "../../../utils/mapDbRecord.js";
+import { selectWindowRecords } from "../../../utils/partProcessMetrics.js";
 import { PART_PROCESS_API } from "../../../utils/factoryOsClient";
 import {
   enrichRecords, detectChangeovers, changeoverStats,
@@ -364,7 +365,13 @@ const PartProcessDowntimeReport = () => {
       // recomputing "a positive duration" from their Start/End would double
       // count a span that's already captured elsewhere — they must be dropped
       // entirely, not corrected.
-      const filtered = allMapped
+      // Shared window rule (utils/partProcessMetrics.js): a downtime event
+      // crossing the window edge (e.g. a night-shift stop 07:41 → 08:11 when
+      // querying from 08:00) is clipped to the window instead of dropped —
+      // same as the Production Report. Clipped events are re-classified
+      // (Downtime < 10 min / Idle) on their in-window length.
+      const filtered = selectWindowRecords(allMapped, startMs, endMs, shifts)
+        .map((r)=>(r._clipped ? enrichRecords([r])[0] : r))
         .filter((r)=>r._absMs!==null&&r._absMs>=startMs&&r._absMs<endMs&&effectiveDurSecs(r)<=86400&&parseDurSecs(r.duration)>=0
           // When a shift button is the active query, scope to that shift's
           // ShiftName explicitly (same field/comparison the Dashboard uses)

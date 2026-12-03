@@ -4,21 +4,15 @@
  * aggregation, plus merges in PartProcessQualityLog (Accepted/Rejected) the
  * same way Frontend/src/pages/PartProcess/ProductionReport.jsx does.
  */
-import { aggregateRecords, mapDbRecord, enrichRecords, detectChangeovers, parseDurSecs, computeOEE } from "../utils/production-logic.js";
+import {
+  aggregateRecords, mapDbRecord, enrichRecords, detectChangeovers, parseDurSecs,
+  isPlaceholderStroke, fmtClockUtc, mergedStateMins, oeeFromTimes, weightedOee,
+} from "../utils/production-logic.js";
 
 // "HH:MM" -> minutes since midnight
 const toMins = (hhmm) => {
   const [h, m] = String(hhmm || "0:0").split(":").map(Number);
   return (h || 0) * 60 + (m || 0);
-};
-
-// "HH:MM" -> minutes since midnight, wrapping for an overnight shift
-// (endTime <= startTime means it crosses midnight, e.g. Shift 2 20:00-08:00).
-const shiftDurationMins = (shift) => {
-  const s = toMins(shift.startTime);
-  let e = toMins(shift.endTime);
-  if (e <= s) e += 1440;
-  return e - s;
 };
 
 const MATERIAL_SELECT = `
@@ -30,6 +24,64 @@ const MATERIAL_SELECT = `
     Weight AS weight, ScrapWeight AS scrapWeight,
     Status AS status
   FROM MaterialConfigs WHERE Status = 1`;
+
+// "HH:MM:SS" -> seconds since midnight
+const toSecs = (hms) => {
+  const [h, m, s] = String(hms || "0:0:0").split(":").map(Number);
+  return (h || 0) * 3600 + (m || 0) * 60 + (s || 0);
+};
+const pad2 = (n) => String(n).padStart(2, "0");
+const dayOf = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
+// All times below are epoch ms built as UTC-midnight + time of day, so they
+// format back with fmtClockUtc and never depend on the server's timezone.
+const utcMidnight = (day) => Date.parse(`${day}T00:00:00Z`);
+
+/**
+ * The shift occurrence's records, selected the way the Production Report
+ * page selects them: every event (any ShiftName, incl. Lunch/Dinner) whose
+ * start falls in the shift's configured window — e.g. Shift 1 = dateStr
+ * 08:00 → 20:00, Shift 2 = dateStr 20:00 → next day 08:00. A downtime/break
+ * event crossing the window edge is clipped to it (and re-tagged to the
+ * shift running at that edge) instead of dropped.
+ */
+export const selectShiftWindowRecords = (eventRows, shiftConfigs, shiftConfig, dateStr) => {
+  const startSecs = toSecs(shiftConfig.StartTime);
+  let endSecs = toSecs(shiftConfig.EndTime);
+  if (endSecs <= startSecs) endSecs += 86400;
+  const W0 = utcMidnight(dateStr) + startSecs * 1000;
+  const W1 = utcMidnight(dateStr) + endSecs * 1000;
+  const fmtDur = (secs) => `${pad2(Math.floor(secs / 3600))}:${pad2(Math.floor(secs / 60) % 60)}:${pad2(secs % 60)}`;
+  const shiftAt = (ms) => {
+    const mins = Math.floor((ms - utcMidnight(new Date(ms).toISOString().slice(0, 10))) / 60000);
+    return shiftConfigs.find((s) => {
+      const a = toMins(s.StartTime);
+      const b = toMins(s.EndTime);
+      return a < b ? mins >= a && mins < b : mins >= a || mins < b;
+    })?.ShiftName;
+  };
+
+  return eventRows
+    .map((row) => {
+      const day = dayOf(row.EventDate);
+      const r = mapDbRecord(row);
+      const absMs = utcMidnight(day) + toSecs(r.startTime) * 1000;
+      let absEnd = utcMidnight(day) + toSecs(r.endTime || r.startTime) * 1000;
+      if (absEnd < absMs) absEnd += 86400000;
+      let out = { ...r, eventDate: day, _absMs: absMs, _absMsEnd: absEnd };
+      if (out.state !== "Production") {
+        if (out._absMs < W0 && out._absMsEnd > W0) {
+          out = { ...out, startTime: fmtClockUtc(W0), _absMs: W0, shift: shiftAt(W0) || out.shift, _clipped: true };
+        }
+        if (out._absMs < W1 && out._absMsEnd > W1) {
+          out = { ...out, endTime: fmtClockUtc(W1), _absMsEnd: W1, _clipped: true };
+        }
+        if (out._clipped) out.duration = fmtDur(Math.round((out._absMsEnd - out._absMs) / 1000));
+      }
+      return out;
+    })
+    .filter((r) => r._absMs >= W0 && r._absMs < W1 && parseDurSecs(r.duration) <= 86400)
+    .sort((a, b) => a._absMs - b._absMs);
+};
 
 // ── Quality log aggregated by part name (MAX inspected, SUM rejected) ───────
 const buildQualityByPartName = (qLogRows) => {
@@ -52,14 +104,15 @@ const buildQualityByPartName = (qLogRows) => {
  */
 export const buildShiftReport = async (pool, shift, dateStr) => {
   const [eventsRes, materialsRes, qLogRes, dtLogRes, plansRes, shiftsRes] = await Promise.all([
+    // This day + the next, every ShiftName — narrowed to the shift's time
+    // window by selectShiftWindowRecords below (an overnight shift's
+    // post-midnight part is filed under the next calendar date).
     pool.request()
       .input("date", dateStr)
-      .input("shiftName", shift.shiftName)
       .query(`
         SELECT EventId, EventDate, ShiftName, EventType, Barcode, StartTime, EndTime, Duration, PartsQty, PartsQuality
         FROM PartProcessEvents
-        WHERE EventDate = @date AND ShiftName = @shiftName AND Status = 1
-        ORDER BY StartTime ASC
+        WHERE EventDate BETWEEN @date AND DATEADD(day, 1, CAST(@date AS date)) AND Status = 1
       `),
     pool.request().query(MATERIAL_SELECT),
     pool.request()
@@ -88,10 +141,7 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
     pool.request().query(`SELECT ShiftName, StartTime, EndTime, BreakStart, BreakEnd FROM ShiftConfigs WHERE Status = 1`),
   ]);
 
-  const records   = eventsRes.recordset.map(mapDbRecord);
   const materials = materialsRes.recordset;
-  if (!records.length) return null;
-
   const plans = plansRes.recordset;
   const realShiftNames = shiftsRes.recordset.map((s) => s.ShiftName);
 
@@ -101,6 +151,10 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
   // inflate a total by a spurious ~24h), and a changeover spanning the break
   // gets that span netted out instead of double-counted as overrun.
   const shiftConfig = shiftsRes.recordset.find((s) => s.ShiftName === shift.shiftName);
+  if (!shiftConfig) return null;
+
+  const records = selectShiftWindowRecords(eventsRes.recordset, shiftsRes.recordset, shiftConfig, dateStr);
+  if (!records.length) return null;
   const shiftStartMins = shiftConfig?.StartTime ? toMins(shiftConfig.StartTime) : null;
   const breakWindowMins = shiftConfig?.BreakStart && shiftConfig?.BreakEnd
     ? { start: toMins(shiftConfig.BreakStart), end: toMins(shiftConfig.BreakEnd) }
@@ -112,6 +166,8 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
   const qualityByPartName = buildQualityByPartName(qLogRes.recordset);
 
   const enrichedRows = rows.map((r) => {
+    const slowLoadingMins = r.slowLoadingMins || 0;
+    const unloggedStopMins = r.unloggedStopMins || 0;
     const qLog = qualityByPartName[r.itemDescription];
     const rejected = qLog?.rejected ?? 0;
     const accepted  = Math.max(0, r.componentQty - rejected);
@@ -126,8 +182,18 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
       sheetWeightKg: Math.round((Number(material?.weight) || 0) * (r.actualQty || 0) * 100) / 100,
       scrapWeightKg: Math.round((Number(material?.scrapWeight) || 0) * (r.actualQty || 0) * 100) / 100,
       totalDowntimeMins,
+      // Kept out of lossMins on purpose: lossMins feeds totalDowntimeMins
+      // above and the HighDowntime alert threshold.
+      slowLoadingMins,
+      unloggedStopMins,
+      // Actual Time + Downtime + Slow Loading + Minor Stops (same as the page)
+      totalTimeMins: Math.round(((r.actualTimeMins || 0) + totalDowntimeMins + slowLoadingMins + unloggedStopMins) * 10) / 10,
+      unloggedStopCount: r.unloggedStopCount || 0,
+      unloggedStops: r.unloggedStops || [],
       accepted,
       rejected,
+      // OEE with Q from the quality-log Accepted count (same as the page).
+      ...oeeFromTimes({ ...r, componentQty: r.componentQty, accepted }),
     };
   });
 
@@ -139,26 +205,16 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
     acc.rejected      += r.rejected;
     acc.rejects       += r.rejects;
     acc.lossMins      += r.lossMins;
-    // Rows with zero actual components — ghost rows ("planned, not yet
-    // produced") and any row whose only activity was a downtime event
-    // attributed to a model that never actually ran — have no real OEE.
-    // Including them would drag the average down as if they were
-    // badly-performing production instead of simply not having started.
-    if (r.componentQty > 0) {
-      acc.oeeSum += r.oee;
-      acc.aSum   += r.availability;
-      acc.pSum   += r.performance;
-      acc.qSum   += r.quality;
-      acc.producedCount += 1;
-    }
+    acc.slowLoadingMins  += r.slowLoadingMins;
+    acc.unloggedStopMins += r.unloggedStopMins;
     return acc;
-  }, { planQty: 0, actualQty: 0, componentQty: 0, accepted: 0, rejected: 0, rejects: 0, lossMins: 0, oeeSum: 0, aSum: 0, pSum: 0, qSum: 0, producedCount: 0 });
+  }, { planQty: 0, actualQty: 0, componentQty: 0, accepted: 0, rejected: 0, rejects: 0, lossMins: 0, slowLoadingMins: 0, unloggedStopMins: 0 });
 
-  const n = totals.producedCount || 1;
-  totals.oee         = Math.round((totals.oeeSum / n) * 10) / 10;
-  totals.availability = Math.round((totals.aSum / n) * 10) / 10;
-  totals.performance  = Math.round((totals.pSum / n) * 10) / 10;
-  totals.quality      = Math.round((totals.qSum / n) * 10) / 10;
+  // Time-weighted shift OEE (same as the page's TOTAL row), not an average
+  // of row percentages.
+  Object.assign(totals, weightedOee(enrichedRows));
+  totals.slowLoadingMins  = Math.round(totals.slowLoadingMins * 10) / 10;
+  totals.unloggedStopMins = Math.round(totals.unloggedStopMins * 10) / 10;
 
   // ---- Shift-wide runtime/downtime/idle + changeover counts ----
   // Computed from the FULL shift record set, not the per-model row groups
@@ -166,10 +222,18 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
   // between DIFFERENT models, so detecting it needs the full chronological
   // sequence, not a single-SAP-code subset (which never sees more than one
   // model and so can never register a transition).
-  const shiftEnriched = enrichRecords(records);
-  totals.runMins  = Math.round(shiftEnriched.filter((r) => r.state === "Production").reduce((s, r) => s + parseDurSecs(r.duration), 0) / 60);
-  totals.downMins = Math.round(shiftEnriched.filter((r) => r.effectiveState === "Downtime").reduce((s, r) => s + parseDurSecs(r.duration), 0) / 60);
-  totals.idleMins = Math.round(shiftEnriched.filter((r) => r.effectiveState === "Idle").reduce((s, r) => s + parseDurSecs(r.duration), 0) / 60);
+  // Placeholder "strokes" and the scheduled break (Shift Break events and
+  // Lunch/Dinner-tagged stops) are not work time — same rule as the rows.
+  const workRecords = records.filter((r) => !isPlaceholderStroke(r) && r.state !== "Shift Break" &&
+    (r.state === "Production" || realShiftNames.includes(r.shift)));
+  const shiftEnriched = enrichRecords(workRecords);
+  // Runtime = measured machine time of the rows (stroke timestamps), not a
+  // raw sum of event durations.
+  totals.runMins  = Math.round(enrichedRows.reduce((s, r) => s + (r.actualTimeMins || 0), 0));
+  totals.totalTimeMins = Math.round(enrichedRows.reduce((s, r) => s + (r.totalTimeMins || 0), 0) * 10) / 10;
+  // Merged (overlapping stops counted once) — the same figure the rows' Downtime column adds up to.
+  totals.downMins = Math.round(mergedStateMins(shiftEnriched, "Downtime", shiftStartMins));
+  totals.idleMins = Math.round(mergedStateMins(shiftEnriched, "Idle", shiftStartMins));
 
   // "Planned changeovers" = number of distinct models/parts planned for
   // this shift (i.e. every row that resolved to a real Planning Config
@@ -177,30 +241,14 @@ export const buildShiftReport = async (pool, shift, dateStr) => {
   // "Actual changeovers" = real model-to-model transitions detected across
   // the whole shift.
   totals.plannedChangeovers = enrichedRows.filter((r) => r.planQtyFromConfig).length;
-  totals.actualChangeovers  = detectChangeovers(records, undefined, shiftStartMins, breakWindowMins).length;
+  totals.actualChangeovers  = detectChangeovers(workRecords, undefined, shiftStartMins, breakWindowMins).length;
 
-  // ---- Machine OEE — one shift-wide A/P/Q/OEE figure (computeOEE), not an
-  // average of the per-model row percentages above. Averaging per-model
-  // OEE% treats every part equally regardless of volume, which can be
-  // pulled around by a handful of low-volume rows; this instead weighs
-  // Availability/Performance/Quality by real shift-wide time and quantity.
-  const machine = computeOEE({
-    prodRecords: records.filter((r) => r.state === "Production"),
-    downRecords: records.filter((r) => r.state === "Downtime"),
-    // BUG (was): shiftDurationMins(shift) — the `shift` param callers pass in
-    // is only ever { id, shiftName } (see shiftEndReport.cron.js), never
-    // carrying startTime/endTime, so this silently computed a 0-minute
-    // planned duration. `shiftConfig` (fetched above) is the real row.
-    plannedMins: shiftConfig
-      ? shiftDurationMins({ startTime: shiftConfig.StartTime, endTime: shiftConfig.EndTime })
-      : 480,
-    materials,
-    shiftStartMins,
-  });
-  totals.machineOEE          = machine.OEE;
-  totals.machineAvailability = machine.A;
-  totals.machinePerformance  = machine.P;
-  totals.machineQuality      = machine.Q;
+  // ---- Machine OEE card — the same time-weighted shift OEE as the table's
+  // TOTAL row, so the email shows one OEE figure, not two different ones.
+  totals.machineOEE          = totals.oee;
+  totals.machineAvailability = totals.availability;
+  totals.machinePerformance  = totals.performance;
+  totals.machineQuality      = totals.quality;
 
   // Downtime reason breakdown — minutes lost per reason (excludes changeovers)
   const dtMap = {};

@@ -28,7 +28,7 @@ import toast from "react-hot-toast";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { mapDbRecord } from "../../../utils/mapDbRecord.js";
+import { mapWithAbsTimes, selectWindowRecords, isBreakRecord } from "../../../utils/partProcessMetrics.js";
 import { PART_PROCESS_API } from "../../../utils/factoryOsClient";
 import {
   selectMaterials,
@@ -37,7 +37,7 @@ import {
   extractSapCode,
   toMins,
 } from "../../../redux/slices/masterConfigSlice";
-import { componentQtyFromMachine } from "../../../utils/productionLogic.js";
+import { componentQtyFromMachine, isPlaceholderStroke, mergeIntervals } from "../../../utils/productionLogic.js";
 import {
   exportSectionsToExcel,
   exportMultiSectionPDF,
@@ -51,13 +51,6 @@ const todayStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
-const extractHHMM = (t) => {
-  if (!t) return null;
-  const s = String(t);
-  if (s.includes("T")) return s.split("T")[1].substring(0, 5);
-  if (s.length > 10 && s.includes(" ")) return s.split(" ")[1].substring(0, 5);
-  return s.substring(0, 5);
-};
 const offsetDate = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -68,17 +61,14 @@ const Spinner = ({ cls = "w-4 h-4" }) => (
   <Loader2 className={`animate-spin ${cls}`} />
 );
 
-// Parse "HH:MM:SS" â†’ total seconds
-const parseDurationSecs = (dur = "00:00:00") => {
-  const [h, m, s] = (dur || "00:00:00").split(":").map(Number);
-  return (h || 0) * 3600 + (m || 0) * 60 + (s || 0);
-};
 
 const EXPORT_COLUMNS = [
   { label: "Shift", align: "left", value: (r) => r.shift },
   { label: "Hour", align: "center", value: (r) => r.label },
   { label: "Sheet Qty", align: "center", value: (r) => r.qty },
+  { label: "Target", align: "center", value: (r) => r.target ?? "" },
   { label: "Component Qty", align: "center", value: (r) => r.componentQty },
+  { label: "Achieved %", align: "center", value: (r) => (r.achievedPct == null ? "" : `${r.achievedPct}%`) },
   { label: "Production Events", align: "center", value: (r) => r.prodCount },
   { label: "Downtime Events", align: "center", value: (r) => r.downtimeCount },
   {
@@ -101,7 +91,16 @@ const PART_TOTAL_COLUMNS = [
   { label: "Rejected", align: "center", value: (r) => r.rejected },
 ];
 
-const secsToMMSS = (secs) => `${pad(Math.floor(secs / 60))}:${pad(secs % 60)}`;
+const secsToMMSS = (s) => {
+  const secs = Math.round(s || 0);
+  return `${pad(Math.floor(secs / 60))}:${pad(secs % 60)}`;
+};
+
+// Sum of hourly targets (null when no hour has a target) and achieved %.
+const sumTarget = (rows) =>
+  rows.some((r) => r.target != null) ? rows.reduce((s, r) => s + (r.target || 0), 0) : null;
+const pctOf = (actual, target) =>
+  target > 0 ? `${Math.round((actual / target) * 1000) / 10}%` : "—";
 
 // Resolve which configured shift an HH:MM time belongs to.
 // Overrides API shift names (which may include "Break", "Lunch", "Dinner")
@@ -123,13 +122,17 @@ const resolveShift = (startTimeHHMM, configShifts) => {
 const PartProcessHourlyReport = () => {
   const navigate = useNavigate();
   const materials = useSelector(selectMaterials);
-  const configShifts = useSelector(selectShifts).filter((s) => s.status);
+  const allShifts = useSelector(selectShifts);
+  const configShifts = useMemo(() => allShifts.filter((s) => s.status), [allShifts]);
+  const realShiftNames = useMemo(() => configShifts.map((s) => s.shiftName), [configShifts]);
   const [startTime, setStartTime] = useState(`${todayStr()} 08:00`);
   const [endTime, setEndTime] = useState(`${todayStr()} 20:00`);
   const [loading, setLoading] = useState(false);
   const [ydayLoading, setYdayLoading] = useState(false);
   const [todayLoading, setTodayLoading] = useState(false);
   const [records, setRecords] = useState([]);
+  // The queried window — the hourly target only counts minutes inside it.
+  const [queryWindow, setQueryWindow] = useState(null);
   const [rawRecords, setRawRecords] = useState([]);
   const [dbQLogs, setDbQLogs] = useState([]);
   const [showRaw, setShowRaw] = useState(false);
@@ -143,8 +146,6 @@ const PartProcessHourlyReport = () => {
     try {
       const startDate = start.split(" ")[0];
       const endDate = end.split(" ")[0];
-      const startH = (start.split(" ")[1] || "00:00").substring(0, 5);
-      const endH = (end.split(" ")[1] || "23:59").substring(0, 5);
 
       const res = await axios.get(`${PART_PROCESS_API}/records-range`, {
         params: { startDate, endDate },
@@ -152,47 +153,19 @@ const PartProcessHourlyReport = () => {
       });
       const allRows = res.data?.data ?? [];
 
-      const dates = [];
-      const cur = new Date(startDate + "T00:00:00");
-      const fin = new Date(endDate + "T00:00:00");
-      while (cur <= fin) {
-        dates.push(
-          `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())}`,
-        );
-        cur.setDate(cur.getDate() + 1);
-      }
-
-      // EventDate is a plain calendar-date tag (whatever wall-clock date the
-      // event actually happened on), not a shift-adjusted "production day" —
-      // confirmed directly against the DB. So rows bucket by EventDate as-is;
-      // no date bump needed. A previous version bumped the date forward for
-      // any StartTime before the query's start-of-day, which pushed an
-      // already-correctly-dated overnight shift's post-midnight tail out of
-      // `dates` entirely, silently dropping it from every bucket.
-      const allMapped = [];
-      const allRaw = [];
-      for (const date of dates) {
-        const raw = allRows.filter(
-          (r) => String(r.EventDate).slice(0, 10) === date,
-        );
-        raw.forEach((r) => allRaw.push({ _fetchDate: date, ...r }));
-        const mapped = raw.map((r, i) => ({
-          ...mapDbRecord(r, i),
-          eventDate: date,
-        }));
-        const filtered = mapped.filter((r) => {
-          const t = extractHHMM(r.startTime);
-          if (!t) return false;
-          if (date === startDate && date === endDate)
-            return t >= startH && t <= endH;
-          if (date === startDate) return t >= startH;
-          if (date === endDate) return t <= endH;
-          return true;
-        });
-        allMapped.push(...filtered);
-      }
+      // Shared window rule (utils/partProcessMetrics.js), same as the
+      // Production Report: records that START in [start, end) — the end is
+      // exclusive, so a 20:00:00 event isn't counted in an 08:00–20:00 query
+      // — with downtime crossing an edge clipped; placeholder "strokes" are
+      // dropped.
+      const startMs = new Date(start.replace(" ", "T") + ":00").getTime();
+      const endMs = new Date(end.replace(" ", "T") + ":00").getTime();
+      const allRaw = allRows.map((r) => ({ _fetchDate: String(r.EventDate).slice(0, 10), ...r }));
+      const allMapped = selectWindowRecords(mapWithAbsTimes(allRows), startMs, endMs, configShifts)
+        .filter((r) => !isPlaceholderStroke(r));
 
       setRecords(allMapped);
+      setQueryWindow({ startMs, endMs });
       setRawRecords(allRaw);
 
       try {
@@ -213,7 +186,7 @@ const PartProcessHourlyReport = () => {
     } finally {
       setLoadFn(false);
     }
-  }, []);
+  }, [configShifts]);
 
   const handleQuery = () => {
     if (!startTime || !endTime) {
@@ -282,19 +255,117 @@ const PartProcessHourlyReport = () => {
           mat?.partName || r.model || extractSapCode(r.model) || "Unknown";
         const prev = map[key].models.get(name) || { matched: !!mat, qty: 0 };
         map[key].models.set(name, { matched: !!mat, qty: prev.qty + rCompQty });
-      } else if (r.state === "Downtime") {
+      } else if (r.state === "Downtime" && !isBreakRecord(r, realShiftNames)) {
         map[key].downtimeCount += 1;
-        map[key].downtimeSecs += parseDurationSecs(r.duration);
       }
     });
+
+    // Downtime minutes: overlapping/nested stops merged first (counted once,
+    // same as the Production Report), break time excluded, then each merged
+    // stop split across the clock hours it actually covers.
+    const merged = mergeIntervals(
+      records
+        .filter((r) => r.state === "Downtime" && !isBreakRecord(r, realShiftNames) && r._absMs != null)
+        .map((r) => ({ start: r._absMs, end: Math.max(r._absMs, r._absMsEnd ?? r._absMs) })),
+    );
+    merged.forEach(({ start: s0, end: e0 }) => {
+      let s = s0;
+      while (s < e0) {
+        const d = new Date(s);
+        const hourEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime();
+        const segEnd = Math.min(e0, hourEnd);
+        const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        const shiftName = resolveShift(hhmm, configShifts)?.shiftName || "—";
+        const key = `${shiftName}__${d.getHours()}`;
+        if (!map[key]) {
+          map[key] = {
+            key, hour: d.getHours(), shift: shiftName, label: `${pad(d.getHours())}:00`,
+            qty: 0, componentQty: 0, prodCount: 0, downtimeCount: 0, downtimeSecs: 0, models: new Map(),
+          };
+        }
+        map[key].downtimeSecs += (segEnd - s) / 1000;
+        s = segEnd;
+      }
+    });
+    // ── Target (components) per hour, from Standard CT ────────────────────
+    // For every clock hour of the queried window:
+    //   available = minutes of that hour inside the window, minus scheduled
+    //               break time (Shift Break / Lunch / Dinner events);
+    //   target    = available ÷ the running part's Standard CT. When several
+    //               parts ran in the hour, the hour is split by each part's
+    //               share of stroke time. An hour with no stroke uses the part
+    //               that was on the machine (last one before, else next one).
+    //   Parts with no Standard CT add no target (shown as "—").
+    if (queryWindow) {
+      const strokes = records
+        .filter((r) => r.state === "Production" && r._absMs != null && r._absMsEnd != null)
+        .sort((a, b) => a._absMs - b._absMs);
+      const breaks = mergeIntervals(
+        records
+          .filter((r) => isBreakRecord(r, realShiftNames) && r._absMs != null)
+          .map((r) => ({ start: r._absMs, end: Math.max(r._absMs, r._absMsEnd ?? r._absMs) })),
+      );
+      const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+      const stdCtOf = (model) => Number(getMaterialByModel(materials, model)?.definedComponentCycleTime) || 0;
+      const first = new Date(queryWindow.startMs);
+      let h0 = new Date(first.getFullYear(), first.getMonth(), first.getDate(), first.getHours()).getTime();
+      for (; h0 < queryWindow.endMs; h0 += 3600000) {
+        const h1 = h0 + 3600000;
+        const winSecs = overlap(h0, h1, queryWindow.startMs, queryWindow.endMs) / 1000;
+        if (winSecs <= 0) continue;
+        const breakSecs = breaks.reduce((s, b) => s + overlap(h0, h1, Math.max(b.start, queryWindow.startMs), Math.min(b.end, queryWindow.endMs)), 0) / 1000;
+        const availSecs = Math.max(0, winSecs - breakSecs);
+        // stroke time per part in this hour
+        const byModel = new Map();
+        strokes.forEach((s) => {
+          const secs = overlap(h0, h1, s._absMs, s._absMsEnd) / 1000;
+          if (secs > 0 && s.model) byModel.set(s.model, (byModel.get(s.model) || 0) + secs);
+        });
+        if (!byModel.size) {
+          const before = [...strokes].reverse().find((s) => s._absMs < h0);
+          const after = strokes.find((s) => s._absMs >= h1);
+          const m = (before || after)?.model;
+          if (m) byModel.set(m, 1);
+        }
+        const totalSecs = [...byModel.values()].reduce((s, v) => s + v, 0);
+        let target = 0;
+        let hasStd = false;
+        byModel.forEach((secs, model) => {
+          const ct = stdCtOf(model);
+          if (ct > 0) {
+            hasStd = true;
+            target += ((secs / totalSecs) * availSecs) / ct;
+          }
+        });
+        const d = new Date(h0);
+        const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        const shiftName = resolveShift(hhmm, configShifts)?.shiftName || "—";
+        const key = `${shiftName}__${d.getHours()}`;
+        if (!map[key]) {
+          map[key] = {
+            key, hour: d.getHours(), shift: shiftName, label: `${pad(d.getHours())}:00`,
+            qty: 0, componentQty: 0, prodCount: 0, downtimeCount: 0, downtimeSecs: 0, models: new Map(),
+          };
+        }
+        map[key].availableSecs = (map[key].availableSecs || 0) + availSecs;
+        if (hasStd) map[key].target = (map[key].target || 0) + target;
+      }
+    }
+
     // Sort: shift name alphabetically (Shift 1 → Shift 2 → Shift 3), then hour asc
     return Object.values(map)
-      .map((row) => ({ ...row, componentQty: Math.round(row.componentQty) }))
+      .map((row) => ({
+        ...row,
+        componentQty: Math.round(row.componentQty),
+        target: row.target != null ? Math.round(row.target) : null,
+        achievedPct:
+          row.target > 0 ? Math.round((row.componentQty / row.target) * 1000) / 10 : null,
+      }))
       .sort((a, b) => {
         const sc = a.shift.localeCompare(b.shift);
         return sc !== 0 ? sc : a.hour - b.hour;
       });
-  }, [records, materials, configShifts]);
+  }, [records, materials, configShifts, realShiftNames, queryWindow]);
 
   const totalQty = useMemo(
     () => hourlyData.reduce((s, r) => s + r.qty, 0),
@@ -687,7 +758,9 @@ const PartProcessHourlyReport = () => {
                       {[
                         "Shift",
                         "Hour",
+                        "Target",
                         "Components Produced",
+                        "Achieved %",
                         "No. of Downtime",
                         "Downtime (m:s)",
                         "Unique Components",
@@ -755,12 +828,24 @@ const PartProcessHourlyReport = () => {
                               <td className="px-3 py-2 border-b border-slate-100 font-mono font-semibold text-slate-700">
                                 {row.label}
                               </td>
+                              <td className="px-3 py-2 border-b border-slate-100 font-semibold text-slate-600 font-mono">
+                                {row.target ?? <span className="text-slate-400">—</span>}
+                              </td>
                               <td className="px-3 py-2 border-b border-slate-100 font-bold text-violet-600 font-mono">
-                                {row.componentQty !== row.qty ? (
-                                  row.componentQty
-                                ) : (
-                                  <span className="text-slate-400">—</span>
-                                )}
+                                {row.componentQty}
+                              </td>
+                              <td
+                                className={`px-3 py-2 border-b border-slate-100 font-bold font-mono ${
+                                  row.achievedPct == null
+                                    ? "text-slate-400"
+                                    : row.achievedPct >= 100
+                                      ? "text-emerald-600"
+                                      : row.achievedPct >= 85
+                                        ? "text-amber-600"
+                                        : "text-rose-600"
+                                }`}
+                              >
+                                {row.achievedPct == null ? "—" : `${row.achievedPct}%`}
                               </td>
                               <td className="px-3 py-2 border-b border-slate-100 font-bold text-amber-600">
                                 {row.downtimeCount}
@@ -795,8 +880,14 @@ const PartProcessHourlyReport = () => {
                                 >
                                   {row.shift} — Subtotal
                                 </td>
+                                <td className="px-3 py-1.5 border-b-2 border-slate-300 text-slate-700">
+                                  {sumTarget(hourlyData.filter((r) => r.shift === row.shift)) ?? "—"}
+                                </td>
                                 <td className="px-3 py-1.5 border-b-2 border-slate-300 text-violet-700">
                                   {shiftComponentTotals[row.shift]}
+                                </td>
+                                <td className="px-3 py-1.5 border-b-2 border-slate-300 text-slate-700">
+                                  {pctOf(shiftComponentTotals[row.shift], sumTarget(hourlyData.filter((r) => r.shift === row.shift)))}
                                 </td>
                                 <td className="px-3 py-1.5 border-b-2 border-slate-300 text-amber-700">
                                   {hourlyData
@@ -819,7 +910,7 @@ const PartProcessHourlyReport = () => {
                       })()
                     ) : (
                       <tr>
-                        <td colSpan={6} className="py-10 text-center">
+                        <td colSpan={8} className="py-10 text-center">
                           <div className="flex flex-col items-center gap-2 text-slate-300">
                             <PackageOpen
                               className="w-8 h-8 opacity-50"
@@ -840,16 +931,14 @@ const PartProcessHourlyReport = () => {
                         <td className="px-3 py-2 border-t-2 border-slate-400 text-slate-700">
                           Grand Total
                         </td>
+                        <td className="px-3 py-2 border-t-2 border-slate-400 text-slate-700 font-mono">
+                          {sumTarget(hourlyData)?.toLocaleString() ?? "—"}
+                        </td>
                         <td className="px-3 py-2 border-t-2 border-slate-400 text-violet-700 font-mono">
-                          {(() => {
-                            const tot = hourlyData.reduce(
-                              (s, r) => s + r.componentQty,
-                              0,
-                            );
-                            return tot !== totalQty
-                              ? tot.toLocaleString()
-                              : "—";
-                          })()}
+                          {hourlyData.reduce((s, r) => s + r.componentQty, 0).toLocaleString()}
+                        </td>
+                        <td className="px-3 py-2 border-t-2 border-slate-400 text-slate-700 font-mono">
+                          {pctOf(hourlyData.reduce((s, r) => s + r.componentQty, 0), sumTarget(hourlyData))}
                         </td>
                         <td className="px-3 py-2 border-t-2 border-slate-400 text-amber-700">
                           {hourlyData.reduce((s, r) => s + r.downtimeCount, 0)}
