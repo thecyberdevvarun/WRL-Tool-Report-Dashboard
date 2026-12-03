@@ -3,6 +3,8 @@ import axios from "axios";
 import toast from "react-hot-toast";
 import { baseURL } from "../../../assets/assets.js";
 import HourlyWidget from "../../../components/lineHourly/HourlyWidget.jsx";
+import LinePerformanceWidget from "../../../components/lineHourly/LinePerformanceWidget.jsx";
+import CategoryPerformanceWidget from "../../../components/lineHourly/CategoryPerformanceWidget.jsx";
 import MultiDayPivotView from "../../../components/lineHourly/Multidaypivotview.jsx";
 import {
   Factory,
@@ -38,17 +40,15 @@ const getElapsedHours = (startTime, endTime) => {
   return (end - start) / (1000 * 60 * 60);
 };
 
-const CATEGORY_TITLE = "Line Performance";
+const mapLinePerformance = (data = []) => {
+  const lines = ["Freezer", "Chocolate", "Visi Cooler", "SUS"];
 
-const mapCategory = (data = []) => {
-  const categories = ["Freezer", "Chocolate", "Visi Cooler", "SUS"];
-
-  return categories.map((category) => {
+  return lines.map((line) => {
     const matchedItems = data.filter(
       (item) =>
         String(item.LineName ?? item.category ?? "")
           .trim()
-          .toLowerCase() === category.toLowerCase(),
+          .toLowerCase() === line.toLowerCase(),
     );
 
     const TotalCount = matchedItems.reduce(
@@ -57,7 +57,7 @@ const mapCategory = (data = []) => {
     );
 
     return {
-      category,
+      category: line,
       TotalCount,
     };
   });
@@ -73,49 +73,54 @@ const LINE_TABS = [
 ];
 
 const EMPTY = {
-  // Final Loading
-  finalFreezerLoading: [],
-  finalChocLoading: [],
-  finalSUSLoading: [],
-  finalCategoryLoading: [],
-  visiLoading: [],
-  finalFreezerLoadingModel: [],
-  finalChocLoadingModel: [],
-  finalSUSLoadingModel: [],
-  visiLoadingModel: [],
-
-  // Final Line
+  // Final FG Stage
   finalFreezer: [],
-  finalChoc: [],
-  finalSUS: [],
-  finalCategory: [],
-  visiFinal: [],
   finalFreezerModel: [],
+  finalChoc: [],
   finalChocModel: [],
-  finalSUSModel: [],
+  visiFinal: [],
   visiFinalModel: [],
+  finalSUS: [],
+  finalSUSModel: [],
+  finalLinePerformance: [],
 
-  // Post Foaming — one key per endpoint (all return COUNT)
+  // Final Loading Stage
+  finalFreezerLoading: [],
+  finalFreezerLoadingModel: [],
+  finalChocLoading: [],
+  finalChocLoadingModel: [],
+  visiLoading: [],
+  visiLoadingModel: [],
+  finalSUSLoading: [],
+  finalSUSLoadingModel: [],
+  finalLoadingLinePerformance: [],
+
+  // Post Foaming Stage
   postGrpA: [],
-  postGrpB: [],
-  postChoc: [],
-  postFOW: [],
-  postSUS: [],
-  postCategory: [],
-  visiPost: [],
   postGrpAModel: [],
+  postGrpB: [],
   postGrpBModel: [],
-  postChocModel: [],
+  postFOW: [],
   postFOWModel: [],
-  postSUSModel: [],
+  postChoc: [],
+  postChocModel: [],
+  visiPost: [],
   visiPostModel: [],
+  postSUS: [],
+  postSUSModel: [],
+  postLinePerformance: [],
 
-  // Foaming
+  // Foaming Stage
   foamA: [],
-  foamB: [],
-  foamCategory: [],
   foamAModel: [],
+  foamB: [],
   foamBModel: [],
+  foamLinePerformance: [],
+
+  finalCategoryPerformance: [],
+  finalLoadingCategoryPerformance: [],
+  postCategoryPerformance: [],
+  foamCategoryPerformance: [],
 };
 
 const CHART = {
@@ -173,113 +178,160 @@ const LineHourlyReport = () => {
   const fetchForType = useCallback(
     async (lt, params) => {
       const get = (path) => axios.get(`${API}/${path}`, { params });
+
       const safe = (r) =>
         r.status === "fulfilled" && r.value?.data?.success
           ? r.value.data.data || []
           : [];
 
-      // -- Final Loading -----------------------------------------------------
-      if (lt === "final_loading") {
-        const [r1, r2, r3, r4, r5, m1, m2, m3, m4] = await Promise.allSettled([
-          get("final-loading-hp-frz"),
-          get("final-loading-hp-choc"),
-          get("final-loading-hp-sus"),
-          get("final-loading-hp-cat"),
-          get("visi-loading-hp"),
-          get("final-loading-hp-frz-model"),
-          get("final-loading-hp-choc-model"),
-          get("final-loading-hp-sus-model"),
-          get("final-loading-hp-visi-model"),
-        ]);
-        return {
-          finalFreezerLoading: safe(r1),
-          finalChocLoading: safe(r2),
-          finalSUSLoading: safe(r3),
-          finalCategoryLoading: mapCategory(safe(r4)),
-          visiLoading: safe(r5),
-          finalFreezerLoadingModel: safe(m1),
-          finalChocLoadingModel: safe(m2),
-          finalSUSLoadingModel: safe(m3),
-          visiLoadingModel: safe(m4),
-        };
-      }
-
-      // -- Final Line --------------------------------------------------------
+      // -- Final FG Stage ------------------------------------------------
       if (lt === "final_line") {
-        const [r1, r2, r3, r4, r5, m1, m2, m3, m4] = await Promise.allSettled([
-          get("final-hp-frz"),
-          get("final-hp-choc"),
-          get("final-hp-sus"),
-          get("final-hp-cat"),
-          get("visi-final-hp"),
-          get("final-hp-frz-model"),
-          get("final-hp-choc-model"),
-          get("final-hp-sus-model"),
-          get("visi-final-hp-model"),
-        ]);
+        const [r1, m1, r2, m2, r3, m3, r4, m4, r5, r6] =
+          await Promise.allSettled([
+            get("line-hourly-report/final-fg/freezer"),
+            get("final-hp-frz-model"),
+
+            get("line-hourly-report/final-fg/chocolate"),
+            get("final-hp-choc-model"),
+
+            get("line-hourly-report/final-fg/visi-cooler"),
+            get("visi-final-hp-model"),
+
+            get("line-hourly-report/final-fg/sus"),
+            get("final-hp-sus-model"),
+
+            get("line-hourly-report/final-fg/line-performance"),
+            get("line-hourly-report/final-fg/category-performance"),
+          ]);
+
         return {
           finalFreezer: safe(r1),
-          finalChoc: safe(r2),
-          finalSUS: safe(r3),
-          finalCategory: mapCategory(safe(r4)),
-          visiFinal: safe(r5),
           finalFreezerModel: safe(m1),
+
+          finalChoc: safe(r2),
           finalChocModel: safe(m2),
-          finalSUSModel: safe(m3),
-          visiFinalModel: safe(m4),
+
+          visiFinal: safe(r3),
+          visiFinalModel: safe(m3),
+
+          finalSUS: safe(r4),
+          finalSUSModel: safe(m4),
+
+          finalLinePerformance: mapLinePerformance(safe(r5)),
+          finalCategoryPerformance: safe(r6),
         };
       }
 
-      // -- Post Foaming ------------------------------------------------------
-      if (lt === "post_Foaming") {
-        const [r1, r2, r3, r4, r5, r6, r7, m1, m2, m3, m4, m5, m6] =
+      // -- Final Loading Stage -------------------------------------------
+      if (lt === "final_loading") {
+        const [r1, m1, r2, m2, r3, m3, r4, m4, r5, r6] =
           await Promise.allSettled([
-            get("post-hp-GrpA"),
-            get("post-hp-GrpB"),
-            get("post-hp-Choc"),
-            get("post-hp-FOW"),
-            get("post-hp-sus"),
-            get("post-hp-cat"),
-            get("visi-post-hp"),
-            get("post-Grp-A-model"),
-            get("post-Grp-B-model"),
-            get("post-Choc-model"),
-            get("post-FOW-model"),
-            get("post-hp-sus-model"),
-            get("visi-post-hp-model"),
+            get("line-hourly-report/final-loading/freezer"),
+            get("final-loading-hp-frz-model"),
+
+            get("line-hourly-report/final-loading/chocolate"),
+            get("final-loading-hp-choc-model"),
+
+            get("line-hourly-report/final-loading/visi-cooler"),
+            get("final-loading-hp-visi-model"),
+
+            get("line-hourly-report/final-loading/sus"),
+            get("final-loading-hp-sus-model"),
+
+            get("line-hourly-report/final-loading/line-performance"),
+            get("line-hourly-report/final-loading/category-performance"),
           ]);
+
+        return {
+          finalFreezerLoading: safe(r1),
+          finalFreezerLoadingModel: safe(m1),
+
+          finalChocLoading: safe(r2),
+          finalChocLoadingModel: safe(m2),
+
+          visiLoading: safe(r3),
+          visiLoadingModel: safe(m3),
+
+          finalSUSLoading: safe(r4),
+          finalSUSLoadingModel: safe(m4),
+
+          finalLoadingLinePerformance: mapLinePerformance(safe(r5)),
+          finalLoadingCategoryPerformance: safe(r6),
+        };
+      }
+
+      // -- Post Foaming Stage --------------------------------------------
+      if (lt === "post_Foaming") {
+        const [r1, m1, r2, m2, r3, m3, r4, m4, r5, m5, r6, m6, r7, r8] =
+          await Promise.allSettled([
+            get("line-hourly-report/post-foaming/group-a-freezer"),
+            get("post-Grp-A-model"),
+
+            get("line-hourly-report/post-foaming/group-b-freezer"),
+            get("post-Grp-B-model"),
+
+            get("line-hourly-report/post-foaming/freezer-fow"),
+            get("post-FOW-model"),
+
+            get("line-hourly-report/post-foaming/chocolate"),
+            get("post-Choc-model"),
+
+            get("line-hourly-report/post-foaming/visi-cooler"),
+            get("visi-post-hp-model"),
+
+            get("line-hourly-report/post-foaming/sus"),
+            get("post-hp-sus-model"),
+
+            get("line-hourly-report/post-foaming/line-performance"),
+            get("line-hourly-report/post-foaming/category-performance"),
+          ]);
+
         return {
           postGrpA: safe(r1),
-          postGrpB: safe(r2),
-          postChoc: safe(r3),
-          postFOW: safe(r4),
-          postSUS: safe(r5),
-          postCategory: mapCategory(safe(r6)),
-          visiPost: safe(r7),
           postGrpAModel: safe(m1),
+
+          postGrpB: safe(r2),
           postGrpBModel: safe(m2),
-          postChocModel: safe(m3),
-          postFOWModel: safe(m4),
-          postSUSModel: safe(m5),
-          visiPostModel: safe(m6),
+
+          postFOW: safe(r3),
+          postFOWModel: safe(m3),
+
+          postChoc: safe(r4),
+          postChocModel: safe(m4),
+
+          visiPost: safe(r5),
+          visiPostModel: safe(m5),
+
+          postSUS: safe(r6),
+          postSUSModel: safe(m6),
+
+          postLinePerformance: mapLinePerformance(safe(r7)),
+          postCategoryPerformance: safe(r8),
         };
       }
 
-      // -- Foaming -----------------------------------------------------------
+      // -- Foaming Stage -------------------------------------------------
       if (lt === "Foaming") {
-        const [r1, r2, r3, m1, m2] = await Promise.allSettled([
-          get("Foaming-hp-fom-a"),
-          get("Foaming-hp-fom-b"),
-          get("Foaming-hp-fom-cat"),
+        const [r1, m1, r2, m2, r3, r4] = await Promise.allSettled([
+          get("line-hourly-report/foaming/group-a-freezer"),
           get("Foaming-hp-fom-a-model"),
+
+          get("line-hourly-report/foaming/group-b-freezer"),
           get("Foaming-hp-fom-b-model"),
+
+          get("line-hourly-report/foaming/line-performance"),
+          get("line-hourly-report/foaming/category-performance"),
         ]);
+
         return {
           foamA: safe(r1),
-          foamB: safe(r2),
-          foamCategory: mapCategory(safe(r3)),
           foamAModel: safe(m1),
+
+          foamB: safe(r2),
           foamBModel: safe(m2),
+
+          foamLinePerformance: mapLinePerformance(safe(r3)),
+          foamCategoryPerformance: safe(r4),
         };
       }
 
@@ -373,20 +425,20 @@ const LineHourlyReport = () => {
   }, [autoRefresh, runFetch]);
 
   // -- Stat cards + grand total -----------------------------------------------
-  const { summaryCards, grandTotal } = useMemo(() => {
+  const { grandTotal } = useMemo(() => {
     const d = apiData;
     let cards = [];
 
     if (lineType === "final_line") {
       const frz = sumCount(d.finalFreezer);
       const choc = sumCount(d.finalChoc);
-      const sus = sumCount(d.finalSUS);
       const visi = sumCount(d.visiFinal);
+      const sus = sumCount(d.finalSUS);
       cards = [
         { label: "Freezer", value: frz, color: "blue" },
         { label: "Choc", value: choc, color: "amber" },
-        { label: "SUS", value: sus, color: "violet" },
         { label: "VISI", value: visi, color: "emerald" },
+        { label: "SUS", value: sus, color: "violet" },
         {
           label: "Grand Total",
           value: frz + choc + sus + visi,
@@ -396,13 +448,13 @@ const LineHourlyReport = () => {
     } else if (lineType === "final_loading") {
       const frz = sumCount(d.finalFreezerLoading);
       const choc = sumCount(d.finalChocLoading);
-      const sus = sumCount(d.finalSUSLoading);
       const visi = sumCount(d.visiLoading);
+      const sus = sumCount(d.finalSUSLoading);
       cards = [
         { label: "Frz Load", value: frz, color: "blue" },
         { label: "Choc Load", value: choc, color: "amber" },
-        { label: "SUS Load", value: sus, color: "violet" },
         { label: "VISI Load", value: visi, color: "emerald" },
+        { label: "SUS Load", value: sus, color: "violet" },
         {
           label: "Grand Total",
           value: frz + choc + sus + visi,
@@ -412,17 +464,17 @@ const LineHourlyReport = () => {
     } else if (lineType === "post_Foaming") {
       const grpA = sumCount(d.postGrpA);
       const grpB = sumCount(d.postGrpB);
-      const choc = sumCount(d.postChoc);
       const fow = sumCount(d.postFOW);
-      const sus = sumCount(d.postSUS);
+      const choc = sumCount(d.postChoc);
       const visi = sumCount(d.visiPost);
+      const sus = sumCount(d.postSUS);
       cards = [
         { label: "Frz. Post Foaming Group A", value: grpA, color: "blue" },
         { label: "Frz. Post Foaming Group B", value: grpB, color: "violet" },
-        { label: "CHOC Post Foaming", value: choc, color: "amber" },
         { label: "FOW Post Foaming", value: fow, color: "emerald" },
-        { label: "SUS Post Foaming", value: sus, color: "blue" },
+        { label: "CHOC Post Foaming", value: choc, color: "amber" },
         { label: "VISI Cooler Post Foaming", value: visi, color: "violet" },
+        { label: "SUS Post Foaming", value: sus, color: "blue" },
         {
           label: "Grand Total",
           value: grpA + grpB + choc + fow + sus + visi,
@@ -440,7 +492,6 @@ const LineHourlyReport = () => {
     }
 
     return {
-      summaryCards: cards,
       grandTotal: cards.find((c) => c.highlight)?.value || 0,
     };
   }, [apiData, lineType]);
@@ -459,24 +510,24 @@ const LineHourlyReport = () => {
     };
 
     if (lineType === "final_line") {
-      [d.finalFreezer, d.finalChoc, d.finalSUS, d.visiFinal].forEach(addRows);
+      [d.finalFreezer, d.finalChoc, d.visiFinal, d.finalSUS].forEach(addRows);
     }
     if (lineType === "final_loading") {
       [
         d.finalFreezerLoading,
         d.finalChocLoading,
-        d.finalSUSLoading,
         d.visiLoading,
+        d.finalSUSLoading,
       ].forEach(addRows);
     }
     if (lineType === "post_Foaming") {
       [
         d.postGrpA,
         d.postGrpB,
-        d.postChoc,
         d.postFOW,
-        d.postSUS,
+        d.postChoc,
         d.visiPost,
+        d.postSUS,
       ].forEach(addRows);
     }
     if (lineType === "Foaming") {
@@ -514,36 +565,36 @@ const LineHourlyReport = () => {
       rows = [
         ...hr(d.finalFreezer, "Freezer"),
         ...hr(d.finalChoc, "Choc"),
-        ...hr(d.finalSUS, "SUS"),
         ...hr(d.visiFinal, "VISI"),
-        ...cat(d.finalCategory, "Category"),
+        ...hr(d.finalSUS, "SUS"),
+        ...cat(d.finalLinePerformance, "Line Performance"),
       ];
     }
     if (lineType === "final_loading") {
       rows = [
         ...hr(d.finalFreezerLoading, "Frz Load"),
         ...hr(d.finalChocLoading, "Choc Load"),
-        ...hr(d.finalSUSLoading, "SUS Load"),
         ...hr(d.visiLoading, "VISI Load"),
-        ...cat(d.finalCategoryLoading, "Category"),
+        ...hr(d.finalSUSLoading, "SUS Load"),
+        ...cat(d.finalLoadingLinePerformance, "Line Performance"),
       ];
     }
     if (lineType === "post_Foaming") {
       rows = [
         ...hr(d.postGrpA, "Group A"),
         ...hr(d.postGrpB, "Group B"),
-        ...hr(d.postChoc, "CHOC"),
         ...hr(d.postFOW, "FOW"),
-        ...hr(d.postSUS, "Post SUS"),
+        ...hr(d.postChoc, "CHOC"),
         ...hr(d.visiPost, "VISI"),
-        ...cat(d.postCategory, "Category"),
+        ...hr(d.postSUS, "Post SUS"),
+        ...cat(d.postLinePerformance, "Line Performance"),
       ];
     }
     if (lineType === "Foaming") {
       rows = [
         ...hr(d.foamA, "Foam A"),
         ...hr(d.foamB, "Foam B"),
-        ...cat(d.foamCategory, "Category"),
+        ...cat(d.foamLinePerformance, "Line Performance"),
       ];
     }
 
@@ -551,7 +602,7 @@ const LineHourlyReport = () => {
       toast.error("No data to export.");
       return;
     }
-    const csv = [["Section", "Hour#", "Time/Category", "Count"], ...rows]
+    const csv = [["Section", "Hour#", "Time/Line", "Count"], ...rows]
       .map((r) => r.join(","))
       .join("\n");
     const a = document.createElement("a");
@@ -565,7 +616,6 @@ const LineHourlyReport = () => {
   const widgetConfig = useMemo(() => {
     const d = apiData;
     const { sky, amber, slate, teal } = CHART;
-    const categoryDataset = [{ key: "TotalCount", label: "Count", color: sky }];
 
     const configs = {
       final_line: [
@@ -594,11 +644,14 @@ const LineHourlyReport = () => {
           datasets: [{ key: "COUNT", label: "Count", color: slate }],
         },
         {
-          title: CATEGORY_TITLE,
-          data: d.finalCategory,
-          modelData: [],
-          datasets: categoryDataset,
-          isCategoryChart: true,
+          title: "Line Performance",
+          data: d.finalLinePerformance,
+          isLinePerformance: true,
+        },
+        {
+          title: "Category Performance",
+          data: d.finalCategoryPerformance,
+          isCategoryPerformance: true,
         },
       ],
 
@@ -628,11 +681,14 @@ const LineHourlyReport = () => {
           datasets: [{ key: "COUNT", label: "Count", color: slate }],
         },
         {
-          title: CATEGORY_TITLE,
-          data: d.finalCategoryLoading,
-          modelData: [],
-          datasets: categoryDataset,
-          isCategoryChart: true,
+          title: "Line Performance",
+          data: d.finalLoadingLinePerformance,
+          isLinePerformance: true,
+        },
+        {
+          title: "Category Performance",
+          data: d.finalLoadingCategoryPerformance,
+          isCategoryPerformance: true,
         },
       ],
 
@@ -680,11 +736,14 @@ const LineHourlyReport = () => {
           datasets: [{ key: "COUNT", label: "Count", color: slate }],
         },
         {
-          title: CATEGORY_TITLE,
-          data: d.postCategory,
-          modelData: [],
-          datasets: categoryDataset,
-          isCategoryChart: true,
+          title: "Line Performance",
+          data: d.postLinePerformance,
+          isLinePerformance: true,
+        },
+        {
+          title: "Category Performance",
+          data: d.postCategoryPerformance,
+          isCategoryPerformance: true,
         },
       ],
 
@@ -702,11 +761,14 @@ const LineHourlyReport = () => {
           datasets: [{ key: "COUNT", label: "Count", color: amber }],
         },
         {
-          title: CATEGORY_TITLE,
-          data: d.foamCategory,
-          modelData: [],
-          datasets: categoryDataset,
-          isCategoryChart: true,
+          title: "Line Performance",
+          data: d.foamLinePerformance,
+          isLinePerformance: true,
+        },
+        {
+          title: "Category Performance",
+          data: d.foamCategoryPerformance,
+          isCategoryPerformance: true,
         },
       ],
     };
@@ -715,36 +777,32 @@ const LineHourlyReport = () => {
   }, [apiData, lineType]);
 
   // -- Grid layout helpers ----------------------------------------------------
-  const is5 = widgetConfig.length === 5; // final_line / final_loading
-  const is7 = widgetConfig.length === 7; // post_Foaming
+  const is7 = widgetConfig.length === 7;
+  const is6 = widgetConfig.length === 6;
+  const is9 = widgetConfig.length === 9;
 
-  const gridTemplateRows = is7
+  const gridTemplateRows = is9
     ? `repeat(3, minmax(${WIDGET_MIN_H}px, auto))`
-    : is5
-      ? `repeat(2, minmax(${WIDGET_MIN_H}px, auto))`
-      : `minmax(${WIDGET_MIN_H}px, auto)`;
+    : is7
+      ? `repeat(3, minmax(${WIDGET_MIN_H}px, auto))`
+      : is6
+        ? `repeat(2, minmax(${WIDGET_MIN_H}px, auto))`
+        : `minmax(${WIDGET_MIN_H}px, auto)`;
 
-  /**
-   * is5 (3×2):             is7 (3×3):                       default (3×1):
-   *  [0][1][2]              [0][1][2]                        [0][1][2]
-   *  [3][4------]           [3][4][5]
-   *                         [6----------------------]  Category
-   */
   const getGridColumn = (i) => {
-    if (is5 && i === 3) return "1";
-    if (is5 && i === 4) return "2 / span 2";
+    // 6 widgets: last row has 3 widgets
+    if (is6) return undefined;
+
+    // 7 widgets: last widget spans full width
     if (is7 && i === 6) return "1 / -1";
+
+    // 9 widgets: normal 3 × 3 grid
+    if (is9) return undefined;
+
     return undefined;
   };
 
-  const skeletonCount = is7 ? 7 : is5 ? 5 : 3;
-
-  const cardColorMap = {
-    blue: "bg-blue-50 border-blue-100 text-blue-700",
-    amber: "bg-amber-50 border-amber-100 text-amber-700",
-    violet: "bg-violet-50 border-violet-100 text-violet-700",
-    emerald: "bg-emerald-50 border-emerald-100 text-emerald-700",
-  };
+  const skeletonCount = widgetConfig.length || 3;
 
   /* ----------------------------------------------------------
      RENDER
@@ -976,15 +1034,28 @@ const LineHourlyReport = () => {
                           minHeight: WIDGET_MIN_H,
                         }}
                       >
-                        <HourlyWidget
-                          title={wc.title}
-                          data={wc.data}
-                          modelData={wc.modelData}
-                          datasets={wc.datasets}
-                          isCategoryChart={!!wc.isCategoryChart}
-                          icon={wc.icon}
-                          elapsedHours={elapsedHours}
-                        />
+                        {wc.isLinePerformance ? (
+                          <LinePerformanceWidget
+                            title={wc.title}
+                            data={wc.data}
+                            icon={wc.icon}
+                            elapsedHours={elapsedHours}
+                          />
+                        ) : wc.isCategoryPerformance ? (
+                          <CategoryPerformanceWidget
+                            title={wc.title}
+                            data={wc.data}
+                            icon={wc.icon}
+                          />
+                        ) : (
+                          <HourlyWidget
+                            title={wc.title}
+                            data={wc.data}
+                            modelData={wc.modelData}
+                            datasets={wc.datasets}
+                            icon={wc.icon}
+                          />
+                        )}
                       </div>
                     ))}
               </div>

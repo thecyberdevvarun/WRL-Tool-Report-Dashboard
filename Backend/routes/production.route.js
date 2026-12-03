@@ -15,26 +15,37 @@ import {
   getHourlySummary,
 } from "../controllers/production/reports/hourly-report.controller.js";
 import {
-  getFinalHPFrz,
-  getFinalHPChoc,
-  getFinalHPVISI,
-  getFinalHPSUS,
-  getFinalHPCAT,
-  getFinalLoadingHPFrz,
-  getFinalLoadingHPChoc,
-  getFinalLoadingHPVISI,
-  getFinalLoadingHPSUS,
-  getFinalLoadingHPCAT,
-  getPostGrpAHPFrz,
-  getPostGrpBHPFrz,
-  getPostFOWHP,
-  getPostChocHP,
-  getPostHPVISI,
-  getPostHPSUS,
-  getPostHPCAT,
-  getFoamingHpFomA,
-  getFoamingHpFomB,
-  getFoamingHpFomCat,
+  // Final FG
+  getFinalFGFreezerHourlyReport,
+  getFinalFGChocolateHourlyReport,
+  getFinalFGVisiCoolerHourlyReport,
+  getFinalFGSUSHourlyReport,
+  getFinalFGLinePerformanceHourlyReport,
+
+  // Final Loading
+  getFinalLoadingFreezerHourlyReport,
+  getFinalLoadingChocolateHourlyReport,
+  getFinalLoadingVisiCoolerHourlyReport,
+  getFinalLoadingSUSHourlyReport,
+  getFinalLoadingLinePerformanceHourlyReport,
+
+  // Post Foaming
+  getPostFoamingGroupAFreezerHourlyReport,
+  getPostFoamingGroupBFreezerHourlyReport,
+  getPostFoamingFreezerFOWHourlyReport,
+  getPostFoamingChocolateHourlyReport,
+  getPostFoamingVisiCoolerHourlyReport,
+  getPostFoamingSUSHourlyReport,
+  getPostFoamingLinePerformanceHourlyReport,
+
+  // Foaming
+  getFoamingGroupAFreezerHourlyReport,
+  getFoamingGroupBFreezerHourlyReport,
+  getFoamingLinePerformanceHourlyReport,
+  getFinalFGCategoryPerformance,
+  getFinalLoadingCategoryPerformance,
+  getPostFoamingCategoryPerformance,
+  getFoamingCategoryPerformance,
 } from "../controllers/production/reports/line-hourly-report.controller.js";
 
 import {
@@ -85,9 +96,6 @@ import {
   getStopLossLines,
   getStopLossSummary,
   getStopLossStations,
-  getStopLossToday,
-  getStopLossYesterday,
-  getStopLossMTD,
 } from "../controllers/production/reports/stop-loss.controller.js";
 import {
   componentTraceabilityExportData,
@@ -129,32 +137,133 @@ router.get("/hourly-category-count", authenticate, getHourlyCategoryCount);
 
 // -----------------> Line Hourly Report
 // Final FG Stage
-router.get("/final-hp-frz", authenticate, getFinalHPFrz);
-router.get("/final-hp-choc", authenticate, getFinalHPChoc);
-router.get("/visi-final-hp", authenticate, getFinalHPVISI);
-router.get("/final-hp-sus", authenticate, getFinalHPSUS);
-router.get("/final-hp-cat", authenticate, getFinalHPCAT);
+router.get(
+  "/line-hourly-report/final-fg/freezer",
+  authenticate,
+  getFinalFGFreezerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-fg/chocolate",
+  authenticate,
+  getFinalFGChocolateHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-fg/visi-cooler",
+  authenticate,
+  getFinalFGVisiCoolerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-fg/sus",
+  authenticate,
+  getFinalFGSUSHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-fg/line-performance",
+  authenticate,
+  getFinalFGLinePerformanceHourlyReport,
+);
 
 // Final Loading Stage
-router.get("/final-loading-hp-frz", authenticate, getFinalLoadingHPFrz);
-router.get("/final-loading-hp-choc", authenticate, getFinalLoadingHPChoc);
-router.get("/visi-loading-hp", authenticate, getFinalLoadingHPVISI);
-router.get("/final-loading-hp-sus", authenticate, getFinalLoadingHPSUS);
-router.get("/final-loading-hp-cat", authenticate, getFinalLoadingHPCAT);
+router.get(
+  "/line-hourly-report/final-loading/freezer",
+  authenticate,
+  getFinalLoadingFreezerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-loading/chocolate",
+  authenticate,
+  getFinalLoadingChocolateHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-loading/visi-cooler",
+  authenticate,
+  getFinalLoadingVisiCoolerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-loading/sus",
+  authenticate,
+  getFinalLoadingSUSHourlyReport,
+);
+router.get(
+  "/line-hourly-report/final-loading/line-performance",
+  authenticate,
+  getFinalLoadingLinePerformanceHourlyReport,
+);
 
 // Post Foaming Stage
-router.get("/post-hp-GrpA", authenticate, getPostGrpAHPFrz);
-router.get("/post-hp-GrpB", authenticate, getPostGrpBHPFrz);
-router.get("/post-hp-FOW", authenticate, getPostFOWHP);
-router.get("/post-hp-Choc", authenticate, getPostChocHP);
-router.get("/visi-post-hp", authenticate, getPostHPVISI);
-router.get("/post-hp-sus", authenticate, getPostHPSUS);
-router.get("/post-hp-cat", authenticate, getPostHPCAT);
+router.get(
+  "/line-hourly-report/post-foaming/group-a-freezer",
+  authenticate,
+  getPostFoamingGroupAFreezerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/post-foaming/group-b-freezer",
+  authenticate,
+  getPostFoamingGroupBFreezerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/post-foaming/freezer-fow",
+  authenticate,
+  getPostFoamingFreezerFOWHourlyReport,
+);
+router.get(
+  "/line-hourly-report/post-foaming/chocolate",
+  authenticate,
+  getPostFoamingChocolateHourlyReport,
+);
+router.get(
+  "/line-hourly-report/post-foaming/visi-cooler",
+  authenticate,
+  getPostFoamingVisiCoolerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/post-foaming/sus",
+  authenticate,
+  getPostFoamingSUSHourlyReport,
+);
+router.get(
+  "/line-hourly-report/post-foaming/line-performance",
+  authenticate,
+  getPostFoamingLinePerformanceHourlyReport,
+);
 
 // Foaming Stage
-router.get("/Foaming-hp-fom-a", authenticate, getFoamingHpFomA);
-router.get("/Foaming-hp-fom-b", authenticate, getFoamingHpFomB);
-router.get("/Foaming-hp-fom-cat", authenticate, getFoamingHpFomCat);
+router.get(
+  "/line-hourly-report/foaming/group-a-freezer",
+  authenticate,
+  getFoamingGroupAFreezerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/foaming/group-b-freezer",
+  authenticate,
+  getFoamingGroupBFreezerHourlyReport,
+);
+router.get(
+  "/line-hourly-report/foaming/line-performance",
+  authenticate,
+  getFoamingLinePerformanceHourlyReport,
+);
+
+router.get(
+  "/line-hourly-report/final-fg/category-performance",
+  authenticate,
+  getFinalFGCategoryPerformance,
+);
+router.get(
+  "/line-hourly-report/final-loading/category-performance",
+  authenticate,
+  getFinalLoadingCategoryPerformance,
+);
+router.get(
+  "/line-hourly-report/post-foaming/category-performance",
+  authenticate,
+  getPostFoamingCategoryPerformance,
+);
+router.get(
+  "/line-hourly-report/foaming/category-performance",
+  authenticate,
+  getFoamingCategoryPerformance,
+);
 
 // -----------------> Line Wise Report
 // Final Loading — model breakdown
@@ -253,9 +362,6 @@ router.get("/stop-loss/detail", authenticate, getStopLossDetail);
 router.get("/stop-loss/lines", authenticate, getStopLossLines);
 router.get("/stop-loss/locations", authenticate, getStopLossLocations);
 router.get("/stop-loss/stations", authenticate, getStopLossStations);
-router.get("/stop-loss/today", authenticate, getStopLossToday); // ← new
-router.get("/stop-loss/yesterday", authenticate, getStopLossYesterday); // ← new
-router.get("/stop-loss/mtd", authenticate, getStopLossMTD); // ← new
 
 // -----------------> Component Traceability
 router.get("/component-traceability", authenticate, generateReport);

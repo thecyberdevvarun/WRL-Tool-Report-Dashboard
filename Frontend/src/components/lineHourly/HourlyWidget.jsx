@@ -1,15 +1,14 @@
 /**
  * HourlyWidget.jsx — Hourly Production Widget
  *
+ * (Line Performance lives in LinePerformanceWidget.jsx)
+ *
  * Props:
- *   title            — widget heading
- *   data             — hourly rows  { HOUR_NUMBER, TIMEHOUR, COUNT }
- *                      (or category rows { category, TotalCount } when isCategoryChart)
- *   modelData        — model-level rows for overlay panels
- *   datasets         — [{ key, label, color }]
- *   isCategoryChart  — renders CategoryWidget instead
- *   icon             — optional icon component
- *   elapsedHours     — selected duration in hours (used for Actual UPH)
+ *   title      — widget heading
+ *   data       — hourly rows { HOUR_NUMBER, TIMEHOUR, COUNT }
+ *   modelData  — model-level rows for overlay panels
+ *   datasets   — [{ key, label, color }]
+ *   icon       — optional icon component
  */
 
 import { useState, useMemo } from "react";
@@ -40,6 +39,7 @@ import {
   LineElement,
   PointElement,
 } from "chart.js";
+import { downloadCSV } from "./widgetUtils";
 
 ChartJS.register(
   BarElement,
@@ -69,24 +69,6 @@ const MODEL_COLORS = [
   "#84cc16",
 ];
 
-// ⚠ SUS target is a placeholder (15, taken from the FG Label SUS target). Confirm it.
-const CATEGORY_TARGET_UPH = {
-  Freezer: 95,
-  Chocolate: 60,
-  "Visi Cooler": 85,
-  SUS: 14,
-};
-
-const CATEGORY_COLORS = {
-  Freezer: "rgba(14,165,233,0.75)",
-  Chocolate: "rgba(245,158,11,0.75)",
-  "Visi Cooler": "rgba(20,184,166,0.75)",
-  SUS: "rgba(100,116,139,0.70)",
-};
-
-const achievedColor = (p) =>
-  p >= 100 ? "#16a34a" : p >= 80 ? "#d97706" : "#dc2626";
-
 // Day shift: 07:00–18:59 → day; 19:00–06:59 → night
 const DAY_START = 7;
 const DAY_END = 19;
@@ -97,15 +79,6 @@ const heatBg = (frac) => {
   if (frac >= 0.65) return "rgba(20,184,166,0.06)";
   if (frac >= 0.4) return "rgba(250,204,21,0.05)";
   return "";
-};
-
-const downloadCSV = (rows, filename) => {
-  const csv = rows.map((r) => r.join(",")).join("\n");
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
 };
 
 // ─── Chart option factories ───────────────────────────────────────────────────
@@ -156,75 +129,6 @@ const makeOptions = (maxVal, showLegend, fs = 9) => ({
         color: "#94a3b8",
         maxRotation: 0,
       },
-    },
-  },
-});
-
-const makeStackedOptions = () => ({
-  responsive: true,
-  maintainAspectRatio: false,
-  animation: { duration: 220 },
-  plugins: {
-    legend: { display: false },
-    tooltip: {
-      backgroundColor: "#0f172a",
-      titleColor: "#94a3b8",
-      bodyColor: "#f1f5f9",
-      padding: 8,
-    },
-  },
-  scales: {
-    y: {
-      beginAtZero: true,
-      stacked: true,
-      border: { display: false },
-      grid: { color: "rgba(0,0,0,0.04)" },
-      ticks: {
-        font: { size: 9, family: "monospace" },
-        color: "#94a3b8",
-        callback: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v),
-        maxTicksLimit: 4,
-      },
-    },
-    x: {
-      stacked: true,
-      border: { display: false },
-      grid: { display: false },
-      ticks: { font: { size: 9 }, color: "#94a3b8", maxRotation: 0 },
-    },
-  },
-});
-
-const makeHorizOptions = (maxVal) => ({
-  indexAxis: "y",
-  responsive: true,
-  maintainAspectRatio: false,
-  animation: { duration: 220 },
-  plugins: {
-    legend: { display: false },
-    tooltip: {
-      backgroundColor: "#0f172a",
-      titleColor: "#94a3b8",
-      bodyColor: "#f1f5f9",
-      padding: 8,
-    },
-  },
-  scales: {
-    x: {
-      beginAtZero: true,
-      max: maxVal + Math.max(Math.ceil(maxVal * 0.18), 5),
-      border: { display: false },
-      grid: { color: "rgba(0,0,0,0.04)" },
-      ticks: {
-        font: { size: 9, family: "monospace" },
-        color: "#94a3b8",
-        maxTicksLimit: 5,
-      },
-    },
-    y: {
-      border: { display: false },
-      grid: { display: false },
-      ticks: { font: { size: 9 }, color: "#475569" },
     },
   },
 });
@@ -285,38 +189,6 @@ const HourlyModelPanel = ({ modelData, onClose }) => {
       .sort((a, b) => b.Total - a.Total)
       .slice(0, 10);
   }, [modelData]);
-
-  const hours = useMemo(
-    () => [...new Set(modelData.map((d) => d.TIMEHOUR))].sort((a, b) => a - b),
-    [modelData],
-  );
-
-  const lookup = useMemo(() => {
-    const m = {};
-    for (const item of modelData) {
-      if (!m[item.TIMEHOUR]) m[item.TIMEHOUR] = {};
-      m[item.TIMEHOUR][item.MatCode] =
-        (m[item.TIMEHOUR][item.MatCode] || 0) + (item.Model_Count || 0);
-    }
-    return m;
-  }, [modelData]);
-
-  const chartDatasets = topModels.map((model, i) => ({
-    label: model.Name.length > 14 ? model.Name.slice(0, 12) + "…" : model.Name,
-    data: hours.map((h) => lookup[h]?.[model.MatCode] || 0),
-    backgroundColor: MODEL_COLORS[i % MODEL_COLORS.length],
-    borderWidth: 0,
-    borderRadius: 2,
-    stack: "s",
-  }));
-
-  const modelColorMap = useMemo(() => {
-    const map = {};
-    topModels.forEach((m, i) => {
-      map[m.MatCode] = MODEL_COLORS[i % MODEL_COLORS.length];
-    });
-    return map;
-  }, [topModels]);
 
   const exportCSV = () =>
     downloadCSV(
@@ -383,24 +255,6 @@ const HourlyModelPanel = ({ modelData, onClose }) => {
         </div>
       </div>
 
-      <div
-        style={{
-          height: 100,
-          flexShrink: 0,
-          padding: "5px 12px 3px",
-          borderBottom: "1px solid #f1f5f9",
-          background: "#fafbfc",
-        }}
-      >
-        <Bar
-          data={{
-            labels: hours.map((h) => `${h}:00`),
-            datasets: chartDatasets,
-          }}
-          options={makeStackedOptions()}
-        />
-      </div>
-
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <table
           style={{ width: "100%", fontSize: 11, borderCollapse: "collapse" }}
@@ -423,7 +277,7 @@ const HourlyModelPanel = ({ modelData, onClose }) => {
           </thead>
           <tbody>
             {flatRows.map((row, i) => {
-              const color = modelColorMap[row.MatCode] || "#94a3b8";
+              const color = "#0ea5e9";
               const isNewHour =
                 i === 0 || flatRows[i - 1].TIMEHOUR !== row.TIMEHOUR;
               return (
@@ -561,8 +415,6 @@ const TotalModelPanel = ({ modelData, onClose }) => {
       `total_model_${Date.now()}.csv`,
     );
 
-  const chartH = Math.max(160, modelTotals.length * 24);
-
   return (
     <div
       style={{
@@ -621,7 +473,7 @@ const TotalModelPanel = ({ modelData, onClose }) => {
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div
           style={{
-            width: "48%",
+            width: "100%",
             display: "flex",
             flexDirection: "column",
             borderRight: "1px solid #f1f5f9",
@@ -779,310 +631,7 @@ const TotalModelPanel = ({ modelData, onClose }) => {
             </span>
           </div>
         </div>
-
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflowY: "auto",
-            padding: "8px 10px",
-          }}
-        >
-          <div style={{ height: chartH, minHeight: "100%" }}>
-            <Bar
-              data={{
-                labels: modelTotals.map((m) =>
-                  m.Name.length > 18 ? m.Name.slice(0, 16) + "…" : m.Name,
-                ),
-                datasets: [
-                  {
-                    label: "Count",
-                    data: modelTotals.map((m) => m.Total),
-                    backgroundColor: modelTotals.map(
-                      (_, i) => MODEL_COLORS[i % MODEL_COLORS.length],
-                    ),
-                    borderWidth: 0,
-                    borderRadius: 3,
-                  },
-                ],
-              }}
-              options={makeHorizOptions(maxVal)}
-            />
-          </div>
-        </div>
       </div>
-    </div>
-  );
-};
-
-// ─── CategoryWidget ───────────────────────────────────────────────────────────
-// Columns: Line | Units Produced | Target UPH | Actual UPH | Achieved %
-//   Actual UPH = Units Produced ÷ elapsed hours
-//   Achieved % = Actual UPH ÷ Target UPH × 100
-const CATEGORY_HEADERS = [
-  "Line",
-  "Count",
-  "Target UPH",
-  "Actual UPH",
-  "Achieved %",
-];
-
-const CategoryWidget = ({ title, data = [], icon: Icon, elapsedHours = 0 }) => {
-  const hours = Number(elapsedHours) > 0 ? Number(elapsedHours) : 0;
-  const total = data.reduce((s, r) => s + (Number(r.TotalCount) || 0), 0);
-
-  const getRowMetrics = (row) => {
-    const count = Number(row.TotalCount) || 0;
-    const targetUPH = CATEGORY_TARGET_UPH[row.category] ?? 0;
-    const rawUPH = hours > 0 ? count / hours : 0;
-    return {
-      count,
-      targetUPH,
-      actualUPH: Math.round(rawUPH),
-      achieved: targetUPH > 0 ? Math.round((rawUPH / targetUPH) * 100) : 0,
-    };
-  };
-
-  const exportCSV = () => {
-    if (!data.length) return;
-    downloadCSV(
-      [
-        CATEGORY_HEADERS.slice(1),
-        ...data.map((r) => {
-          const m = getRowMetrics(r);
-          return [
-            r.category,
-            m.count,
-            m.targetUPH,
-            m.actualUPH,
-            `${m.achieved}%`,
-          ];
-        }),
-      ],
-      `${title.replace(/\s+/g, "_")}_${Date.now()}.csv`,
-    );
-  };
-
-  const chartOptions = {
-    indexAxis: "y",
-    responsive: true,
-    maintainAspectRatio: false,
-    animation: { duration: 220 },
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        backgroundColor: "#0f172a",
-        titleColor: "#94a3b8",
-        bodyColor: "#f1f5f9",
-        padding: 8,
-        callbacks: {
-          label: (ctx) => `  ${ctx.parsed.x.toLocaleString()} units`,
-        },
-      },
-    },
-    scales: {
-      x: {
-        beginAtZero: true,
-        border: { display: false },
-        grid: { color: "rgba(0,0,0,0.04)" },
-        ticks: {
-          font: { size: 16, weight: "bold", family: "monospace" },
-          color: "#94a3b8",
-          maxTicksLimit: 5,
-        },
-      },
-      y: {
-        border: { display: false },
-        grid: { display: false },
-        ticks: { font: { size: 16, weight: "bold" }, color: "#475569" },
-      },
-    },
-  };
-
-  const th = {
-    padding: "6px 8px",
-    color: "#94a3b8",
-    fontWeight: 700,
-    borderBottom: "1px solid #f1f5f9",
-  };
-  const td = {
-    padding: "6px 8px",
-    textAlign: "center",
-    fontFamily: "monospace",
-    fontWeight: 700,
-  };
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        background: "#fff",
-        borderRadius: 12,
-        border: "1px solid #e2e8f0",
-        overflow: "hidden",
-        fontWeight: 700,
-      }}
-    >
-      {/* Header */}
-      <div
-        style={{
-          height: 36,
-          flexShrink: 0,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "0 12px",
-          borderBottom: "1px solid #f1f5f9",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          {Icon && <Icon size={13} color="#64748b" />}
-          <span style={{ fontSize: 19, fontWeight: 700, color: "#475569" }}>
-            {title}
-          </span>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span
-            style={{
-              fontFamily: "monospace",
-              fontSize: 20,
-              fontWeight: 700,
-              color: "#1e293b",
-            }}
-          >
-            {total.toLocaleString()}
-          </span>
-          <button
-            onClick={exportCSV}
-            title="Export CSV"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              padding: 4,
-              borderRadius: 6,
-              border: "1px solid #f1f5f9",
-              background: "transparent",
-              color: "#cbd5e1",
-              cursor: "pointer",
-            }}
-          >
-            <FiDownload size={13} />
-          </button>
-        </div>
-      </div>
-      {/* Main Section */}
-      {data.length > 0 ? (
-        <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-          {/* Line Performance Table */}
-          <div
-            style={{
-              width: "55%",
-              overflowY: "auto",
-              borderRight: "1px solid #f1f5f9",
-            }}
-          >
-            <table
-              style={{
-                width: "100%",
-                fontSize: 17,
-                borderCollapse: "collapse",
-              }}
-            >
-              <thead>
-                <tr
-                  style={{
-                    position: "sticky",
-                    top: 0,
-                    background: "#f8fafc",
-                    zIndex: 1,
-                  }}
-                >
-                  {CATEGORY_HEADERS.map((h, i) => (
-                    <th
-                      key={h}
-                      style={{ ...th, textAlign: i >= 2 ? "center" : "left" }}
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((row, i) => {
-                  const m = getRowMetrics(row);
-                  return (
-                    <tr
-                      key={row.category}
-                      style={{ borderBottom: "1px solid #f8fafc" }}
-                    >
-                      <td style={{ padding: "6px 8px", color: "#475569" }}>
-                        <span
-                          style={{
-                            display: "inline-block",
-                            width: 10,
-                            height: 10,
-                            borderRadius: 3,
-                            marginRight: 8,
-                            background: CATEGORY_COLORS[row.category],
-                          }}
-                        />
-                        {row.category}
-                      </td>
-                      <td style={{ ...td, color: "#1e293b" }}>
-                        {m.count.toLocaleString()}
-                      </td>
-                      <td style={{ ...td, color: "#64748b" }}>{m.targetUPH}</td>
-                      <td style={{ ...td, color: "#0f766e" }}>{m.actualUPH}</td>
-                      <td style={{ ...td, color: achievedColor(m.achieved) }}>
-                        {m.achieved}%
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {/* Line Performance Graph */}
-          <div style={{ flex: 1, padding: "10px 12px", minWidth: 0 }}>
-            <Bar
-              data={{
-                labels: data.map((r) => r.category),
-                datasets: [
-                  {
-                    label: "Units Produced",
-                    data: data.map((r) => r.TotalCount || 0),
-                    backgroundColor: data.map(
-                      (r) => CATEGORY_COLORS[r.category],
-                    ),
-                    borderWidth: 0,
-                    borderRadius: 3,
-                  },
-                ],
-              }}
-              options={chartOptions}
-            />
-          </div>
-        </div>
-      ) : (
-        <div
-          style={{
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            color: "#cbd5e1",
-          }}
-        >
-          <FiBarChart2 size={26} />
-          <span style={{ fontSize: 12, color: "#94a3b8" }}>
-            No data — select a range and query
-          </span>
-        </div>
-      )}
     </div>
   );
 };
@@ -1093,9 +642,7 @@ const HourlyWidget = ({
   data = [],
   modelData = [],
   datasets = [],
-  isCategoryChart = false,
   icon: Icon,
-  elapsedHours = 0,
 }) => {
   const [chartType, setChartType] = useState("bar");
   const [showCumul, setShowCumul] = useState(false);
@@ -1141,17 +688,6 @@ const HourlyWidget = ({
     [data, rowTotals],
   );
   const dayPct = total > 0 ? Math.round((shiftTotals.day / total) * 100) : 0;
-
-  if (isCategoryChart) {
-    return (
-      <CategoryWidget
-        title={title}
-        data={data}
-        icon={Icon}
-        elapsedHours={elapsedHours}
-      />
-    );
-  }
 
   // ── CSV export ────────────────────────────────────────────────────────────
   const exportCSV = () => {
