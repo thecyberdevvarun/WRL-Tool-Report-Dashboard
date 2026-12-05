@@ -4,7 +4,7 @@
 // PartProcessEvents every 5 minutes (see cron/factoryOsSync.cron.js), which
 // can collide with these reads and get one side picked as the deadlock
 // victim — same transient-contention issue already handled on the write side
-// in scripts/write_part_process_events.mjs, needed here too since a plain
+// in scripts/write-part-process-events.mjs, needed here too since a plain
 // SELECT can still be chosen as the victim under concurrent writes.
 const MAX_DEADLOCK_RETRIES = 3;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

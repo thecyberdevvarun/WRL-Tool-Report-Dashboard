@@ -1,243 +1,197 @@
-# Part Process — Calculations Reference
+# Part Process (IoT) — Calculations Reference
 
-What gets calculated, the exact formula, and which database table/field it reads from. Covers the Dashboard/Overview, the four report pages (Production, Quality, Downtime, Hourly), Planning Config targets, and the emailed PDF reports (which mirror the report-page math server-side).
+What every Part Process page and the shift-end email calculate, the exact
+formulas, and where the data comes from. **Updated December 2026**: all pages
+(Production Report, Dashboard/Overview, OEE Report, Downtime Report, Hourly
+Report, Quality Report) and the shift-end email now share **one calculation**,
+so they always show the same numbers for the same window.
+
+| Where | File |
+|---|---|
+| Shared calculation (frontend) | `Frontend/src/utils/partProcessMetrics.js` |
+| Building blocks (frontend) | `Frontend/src/utils/productionLogic.js` |
+| Dashboard/Overview/OEE Report wrapper | `computeOEE` in `Frontend/src/pages/IOT/PartProcess/usePartProcessOEE.js` |
+| Email (backend port — keep in sync) | `Backend/utils/production-logic.js`, `Backend/services/shift-report.service.js`, `Backend/services/report-data.service.js` |
+
+Reconciled against live data for 30-Jul and 31-Jul-2026 Shift 1: every page
+and the email give the same Components, Downtime, Run time and OEE.
 
 ---
 
-## 1. Data sources
+## 1. Data sources (database `Tool_Report_WRL_LIVE`)
 
-| Table | What it holds | Populated by |
+| Table | What it holds | Written by |
 |---|---|---|
-| `PartProcessEvents` | Raw machine cycle events — one row per production cycle or downtime/idle gap. Fields: `EventId, EventDate, ShiftName, EventType (Production/Downtime), Barcode, StartTime, EndTime, Duration, PartsQty, PartsQuality` | External machine-monitoring feed (not written by this Node backend — no `INSERT` into this table exists in this repo, so it's synced in from the floor-side system) |
-| `MaterialConfigs` | Master Config → Material Config. Per-part conversion factors: `SapCode, PartName, NoOfSheet, ActualComponentsPerSheet, PncLoadingUnloading, DefinedComponentCycleTime` | Manually maintained in Master Config UI |
-| `PartProcessQualityLog` | Manually logged quality inspections (Dashboard's "Log Quality" form): `PartName, SapCode, InspectedQty, RejectedQty, DefectCode, DefectName, Severity, Disposition` | Operator, via Dashboard quality modal |
-| `PartProcessDowntimeLog` | Manually logged downtime reasons / changeovers: `EventId, ReasonName, Category, Duration, IsChangeover, FromModel, Remarks` | Operator, via Dashboard downtime modal |
-| `ShiftConfigs` | Shift definitions: `ShiftName, StartTime, EndTime, Status` | Master Config → Shift Config |
-| `ProductionPlans` | Master Config → Planning Config: `SapCode, MachineName, TargetQty, PlanDate, Shift, Status` | Manual entry or Excel bulk-upload |
-| `Machines` | Machine identity/image for the Dashboard header | Master Config → Machine Config |
+| `PartProcessEvents` | Machine events — one row per stroke (`Production`), stop (`Downtime`) or break (`Shift Break`): `EventId, EventDate, ShiftName, EventType, Barcode, StartTime, EndTime, Duration, PartsQty, PartsQuality` | FactoryOS sync (`cron-jobs/factory-os-sync.js` → `scripts/sync-factoryos-part-process-events.py`) |
+| `PartProcessSyncLog` | One row per sync run (status, rows synced, message) | FactoryOS sync |
+| `MaterialConfigs` | Per part: `SapCode, PartName, NoOfSheet, ActualComponentsPerSheet, PncLoadingUnloading` (loading/unloading allowance, s), `DefinedComponentCycleTime` (Standard CT, s per component) | Master Config → Material Config |
+| `ProductionPlans` | `SapCode, MachineName, TargetQty, PlanDate, Shift, Status` | Master Config → Planning Config |
+| `ShiftConfigs`, `ShiftConfigHistory` | Shift windows and breaks (current + history) | Master Config → Shift Config |
+| `Machines`, `MachineShiftAllocations(+History)` | Machine identity, power profile, shift allocation | Master Config → Machine Config |
+| `DowntimeReasons`, `QualityDefects`, `MasterDepartments`, `CheckpointLibrary` | Master lists | Master Config |
+| `PartProcessDowntimeLog` | Operator-logged downtime reasons | Dashboard downtime form |
+| `PartProcessQualityLog` | Operator-logged inspections: `InspectedQty, RejectedQty, Defect…` | Dashboard quality form |
+| `Alerts` | Shift-end KPI alerts (LowOEE, HighDowntime, HighRejectRate) | Shift-end cron |
 
-`PartProcessEvents.EventDate` is the **production day the shift started on** — an overnight shift (20:00 → 08:00 next day) files all its rows under the start date, not the date the machine stopped. Every date-bucketing calc below accounts for this.
-
----
-
-## 2. Shared building blocks
-
-These are defined once (`Frontend/src/utils/productionLogic.js`, ported 1:1 to `Backend/utils/productionLogic.js` for the email PDFs) and reused everywhere else.
-
-### 2.1 Downtime vs Idle classification
-
-```
-effectiveState = duration < 10 min ? "Downtime" (brief stop) : "Idle" (standing idle)
-```
-`IDLE_THRESHOLD_MINS = 10`. A `PartProcessEvents` row with `EventType = "Downtime"` and `Duration = "00:14:30"` (14.5 min) → classified **Idle**. `Duration = "00:03:00"` → classified **Downtime**.
-
-### 2.2 Changeover detection
-
-Whenever consecutive Production records change `model`, the gap between the last cycle of the old model and the first cycle of the new model is a changeover.
-
-```
-gapMins    = startOfNewModel − endOfLastModel
-overrunMins = max(0, gapMins − 5)         // STD_CHANGEOVER_MINS = 5
-isOverrun   = gapMins > 5
-```
-Gaps under 1 minute are discarded (`MIN_REAL_CO_MINS = 1`) — two interleaved machines stroking in the same second otherwise produce hundreds of fake "0.0 min changeovers."
-
-**Example:** Last cycle of Part A ends 10:14:00, first cycle of Part B starts 10:21:30 → `gapMins = 7.5` → `overrunMins = 2.5`, `isOverrun = true`.
-
-### 2.3 Sheet → Component conversion ("punching" parts)
-
-A part is "punching" when `MaterialConfigs.NoOfSheet > 0` and `ActualComponentsPerSheet > 0` (one machine stroke punches multiple stacked sheets, each yielding multiple components).
-
-```
-isPunchingPart = NoOfSheet > 0 AND ActualComponentsPerSheet > 0
-
-componentQty = isPunchingPart
-  ? NoOfSheet × ActualComponentsPerSheet × machineQty
-  : machineQty                              // non-punching: 1 sheet = 1 component
-
-sheetCT = isPunchingPart ? machineCycleSecs ÷ NoOfSheet : machineCycleSecs
-compCT  = isPunchingPart ? (sheetCT + PncLoadingUnloading) ÷ ActualComponentsPerSheet : null
-```
-**Example:** Material `NoOfSheet=2`, `ActualComponentsPerSheet=4`, `PncLoadingUnloading=3s`. Machine punches 10 strokes (`machineQty=10`) at an average cycle of 14s:
-- `componentQty = 2 × 4 × 10 = 80` components
-- `sheetCT = 14 ÷ 2 = 7s` per sheet
-- `compCT = (7 + 3) ÷ 4 = 2.5s` per component
-
-### 2.4 SAP code / material lookup
-
-`getMaterialByModel` extracts every numeric run from the machine's program/barcode string (e.g. `"O0001(1130596-C-OUTER-BTM)"` → candidates `["0001", "1130596"]`), tries longest-first against `MaterialConfigs.SapCode` (exact match → leading-zero-stripped match → substring-in-`PartName` match). This is how a raw machine barcode resolves to a real part and its conversion factors.
+**EventDate** is the **calendar date** the event happened on (since the sync
+fix of ~16/20-Jul-2026). Older rows (Feb–mid-Jul 2026) used the date the shift
+*started*, so a night shift's 00:00–08:00 part sits under the previous date —
+reports for those older dates can be a little off around midnight.
 
 ---
 
-## 3. Dashboard & Overview — live OEE (`usePartProcessOEE.js → computeOEE`)
+## 2. Which records belong to a window
 
-This is the **real-time floor view** — classic textbook OEE, scoped to whichever shift/date range is selected. Different methodology from the Production Report (§4) — see the note at the end of this section for why.
+Used for every page query and for one shift occurrence in the email.
 
 ```
-qty       = Σ PartsQty over Production records
-downMins  = Σ duration over Downtime records, in minutes
-runTimeMins = Σ duration over Production records, in minutes
-planned   = max(plannedMins, runTimeMins, 1)   // plannedMins = configured shift duration
-
-A (Availability) = min(100, max(0, round(((planned − downMins) / planned) × 100)))
-
-P (Performance)  = idealCycleSecs known?
-    ? min(100, round(((qty × idealCycleSecs) / max(1, planned×60 − downSecs)) × 100))
-    : 100   // unknown ideal cycle time → don't penalise, just flag "unverified"
-
-Q (Quality)      = hasQualityData?
-    ? min(100, round((goodQty / qty) × 100))
-    : 100   // no quality sensor data → assume all good, flag "unverified"
-
-OEE = round((A/100) × (P/100) × (Q/100) × 100)
+absolute time = EventDate + StartTime        (end before start → ends next day)
+window        = [start, end)                 (end is EXCLUSIVE)
+in window     = event STARTS inside the window
 ```
-`idealCycleSecs` is the **dominant model's** `DefinedComponentCycleTime` (the model with the highest qty in the window).
 
-**Example:** Shift 1 (08:00–20:00, 720 min planned). 650 components produced, 45 min downtime, dominant part's defined cycle = 9s, quality sensor reports 620 good of 650:
-- `A = round(((720−45)/720)×100) = 94%`
-- `netSecs = 720×60 − 45×60 = 40500s` → `P = round((650×9/40500)×100) = 14%` *(this example intentionally shows P collapsing when defined CT is much smaller than actual — a real shift's defined CT and actual output are usually much closer)*
-- `Q = round((620/650)×100) = 95%`
-- `OEE = round(0.94 × 0.14 × 0.95 × 100) = 13%`
-
-> **Why two different OEE formulas exist in this app:** the Dashboard/Overview compute Availability from *shift planned time vs. downtime* and Performance from *ideal cycle time vs. net run time* — a real-time "is the floor running well right now" view. The Production Report (§4) instead computes Availability and Performance from *Plan Qty vs. Defined CT* and *Actual Qty vs. Plan Qty* — a "did we hit the target" historical view, in component units, driven by Planning Config. They will not produce identical OEE% for the same shift; that's by design, not a bug.
+* A **Downtime / Shift Break** event that crosses the window edge is **clipped**
+  to the window and re-tagged to the shift running at the window start (e.g. a
+  night stop 07:41 → 08:11 counts 08:00 → 08:11 in Shift 1).
+  Production strokes are never clipped.
+* **Placeholder events** — a single `Production` event longer than **10 min**
+  (or ending before it starts, e.g. 08:00 → 01:17 next day) — are **ignored**:
+  they are sync artefacts, not strokes.
+* **Shift view** (Dashboard, email) = the shift's configured window on the date
+  (Shift 1 08:00–20:00, Shift 2 20:00 → 08:00 next day), *not* the ShiftName tag.
+* **Breaks**: `Shift Break` events, and any Downtime tagged with a name that is
+  not a configured shift (`Lunch`, `Dinner`), are scheduled time — never
+  downtime. Strokes made during a break count, in the surrounding shift.
 
 ---
 
-## 4. Production Report — per-part OEE (`ProductionReport.jsx → aggregateRecords`)
+## 3. Building blocks
 
-One row per SAP code, aggregated across the queried date range. **All quantities are in component units** (see §2.3) — not raw machine/sheet counts.
+### 3.1 Components
+```
+punching part = NoOfSheet > 0 AND ActualComponentsPerSheet > 0
+components    = PartsQty × NoOfSheet × ActualComponentsPerSheet   (else PartsQty)
+```
+Part lookup: every number in the program name/barcode is tried against
+`MaterialConfigs.SapCode`, longest first (exact → leading-zero-stripped →
+contained in `PartName`).
+
+### 3.2 Downtime vs Idle
+```
+stop < 10 min → "Downtime" (brief stop)      stop ≥ 10 min → "Idle"
+```
+Downtime minutes are always **merged** first: overlapping / nested stop
+records cover the same clock time once.
+
+A stop is charged to the part that ran **before** it in the same shift; a stop
+**before the shift's first part** goes to the part that ran **next** (it is no
+longer dropped).
+
+### 3.3 Measured time between strokes
+For back-to-back strokes of the **same part** (no other part, downtime or break
+in between), measured from the latest stroke end so far (near-duplicate strokes
+overlap):
 
 ```
-avgCycleSecs = mean(duration) over that part's Production records
-sheetCT      = avgCycleSecs ÷ NoOfSheet                    (punching only)
-compCT       = (sheetCT + PncLoadingUnloading) ÷ ActualComponentsPerSheet
-compQty      = NoOfSheet × ActualComponentsPerSheet × actualQty (sheet count)
-
-planQty = sum of ProductionPlans.TargetQty for this SapCode
-          across the queried date span, if any plan exists;
-          else  ceil(compQty × 1.05)              // +5% estimate fallback
-
-availableTimeSecs = planQty × DefinedComponentCycleTime
-actualTimeSecs    = compQty × compCT
-
-A% = min(1, actualTimeSecs / availableTimeSecs)
-P% = min(1, compQty / planQty)
-Q% = min(1, accepted / compQty)        // accepted = compQty − rejects (quality-log rejects take priority over the GOOD/BAD flag ratio)
-
-OEE% = A × P × Q
+gap          = next stroke start − previous stroke end
+loading      = min(gap, PncLoadingUnloading)            → part of Actual Time
+beyond       = gap − loading
+  gap ≤ 60 s → Slow Loading   (speed loss)
+  gap > 60 s → Minor Stop     (a pause the machine never logged as downtime)
 ```
-**Example:** SAP `1130596`, `DefinedComponentCycleTime=10s`, Planning Config target for the day = `144`. Shift produced `compQty=144` at `compCT=9.5s`, quality log shows 5 rejected:
-- `availableTimeSecs = 144×10 = 1440s`
-- `actualTimeSecs = 144×9.5 = 1368s`
-- `A = min(1, 1368/1440) = 95%`
-- `P = min(1, 144/144) = 100%`
-- `Q = min(1, 139/144) = 96.5%`
-- `OEE = 0.95 × 1.00 × 0.965 = 91.7%`
+0-qty `Production` events count as machine time (rework / split cycles).
 
-**Loss (min)** = `downtimeMins + idleMins + changeoverOverrunMins`.
-**Energy (Wh)** = `qty × cycleSecs × 5kW ÷ 3600` (fixed `MACHINE_POWER_KW = 5` assumption), computed separately for ideal (`planQty × DefinedCT`) and actual (`actualQty × avgCycleSecs`).
-
-> **Energy (Estimated) page** (`/part-process/energy-estimate`) uses a separate, richer model — see §4a. The Production Report's fixed 5 kW figure above is the manufacturer's *maximum*; it has not been changed.
-
-### 4a. Energy (Estimated) — `energy.controller.js`
-
-No energy meter is connected to the Part Process machines (`PartProcessEvents.Energy` is 0 on every row), so energy is **estimated** per machine from `PartProcessEvents`:
-
+### 3.4 Time columns (per part row, and summed)
 ```
-running kWh = Σ Duration of EventType='Production'                × PowerRunKw
-standby kWh = Σ Duration of Downtime / Shift Break events (all)   × PowerStandbyKw
-total kWh   = running + standby
+Actual Time   = Σ stroke time (overlaps once) + loading within allowance
+Downtime      = merged Downtime + Idle (breaks excluded)
+Slow Loading  = Σ beyond, gaps ≤ 60 s
+Minor Stops   = Σ beyond, gaps > 60 s          (hover/export: start–end of each)
+Total Time    = Actual + Downtime + Slow Loading + Minor Stops
 ```
+For a shift: **Σ Total Time = shift length − logged break time − unlogged part
+changes**. Example 30-Jul Shift 1: 720 − 30 lunch = **690** ✅;
+31-Jul: 690 − 3.9 unlogged part change = **687**.
 
-Every recorded stop counts as standby: the machine only reports events while it is connected and powered on, and when it is offline or has a power cut there are no events, so that time is not counted. **Time filter:** same rule as the Production Report — an event counts when `EventDate + StartTime` falls in `[Start, End)` (production day 08:00 → 08:00), so component counts match that page for the same range. E.g. Amada 01-08 08:00 → 10-08 08:00: 5,429 strokes / 9,477 components on both.
-
-Power profile lives on `Machines` (`PowerRunKw`, `PowerStandbyKw`, edited in Master Config → Machine Config). Defaults / Amada seed = manufacturer's AMADA AE-NT figures: **4.5 kW** average while working, **< 1 kW** standby (0.8 used), **5 kW** maximum. Unparseable durations (e.g. negative clock glitches) count as 0. Results are computed on request and never written to `PartProcessEvents.Energy` (the FactoryOS sync overwrites that column). Amada, Aug 2026: 203.1 h running + 396.7 h standby → 1,231 kWh.
-
-**Linked to actual production** (same building blocks as §2–§4):
-
-```
-components   = Σ PartsQty × NoOfSheet × ActualComponentsPerSheet      // §2.3, part resolved via §2.4
-rejects      = Σ PartProcessQualityLog.RejectedQty (matched by SAP code, capped at components)
-good comp.   = components − rejects
-kWh/comp.    = total kWh ÷ components         kWh/good comp. = total kWh ÷ good components
-part kWh     = own running kWh  +  asset standby kWh × (part run time ÷ asset run time)   // standby = shared overhead
-reject kWh   = kWh/comp. × rejects            // energy spent on parts that were scrapped
-utilisation  = running time ÷ (running + standby time)                                   // powered-on time only
-changeovers  = detectChangeovers() per shift (§2.2), gaps under 1 min ignored;  kWh = minutes × standby kW
-standby split= short stops (< 10 min) · idle (≥ 10 min) · scheduled breaks                 // §2.1
-```
-Amada, Aug 2026: 22,320 components (11,067 strokes), 41 rejects → 0.044 kWh/component; 99 changeovers ≈ 1,186 min (~16 kWh of standby).
+Started = first event of the part; Completed = latest end of its events.
 
 ---
 
-## 5. Quality Report (`QualityReport.jsx`)
+## 4. OEE (per part and per shift)
 
-Two parallel pass-rate calculations, the quality-log one taking priority when it has data:
+Independent of Plan Qty:
 
 ```
-// Machine-flag based (always available, less precise — relies on PartsQuality sensor flag)
-passRate = goodQty / totalSheetQty × 100        // goodQty = Σ qty where PartsQuality="GOOD"
-
-// Quality-log based (precise — operator-confirmed inspected/rejected counts)
-accepted  = totalComponentQty − Σ RejectedQty (from PartProcessQualityLog, grouped by part)
-passRate  = accepted / totalComponentQty × 100
+Operating Time = Actual Time + Slow Loading + Minor Stops
+A  = Operating Time / (Operating Time + Downtime)
+P  = Ideal Time / Operating Time,   Ideal Time = Components × Standard CT
+     (capped at 100 %; no Standard CT → P and OEE shown as "—")
+Q  = Accepted / Components           Accepted = Components − quality-log rejects
+OEE = A × P × Q          (= good ideal time ÷ Total Time)
 ```
-**Example:** Model produced 144 components, quality log shows `InspectedQty=50` (a sample batch), `RejectedQty=5`:
-- `accepted = 144 − 5 = 139`
-- `passRate = 139/144 × 100 = 96.5%`
+
+**Totals (TOTAL row, header card, Dashboard, OEE Report, email "Machine OEE")**
+are **time-weighted** over the produced parts — the same formulas on summed
+times, **not** an average of row percentages. Each part's ideal time is capped
+at its own operating time first, so a part with a wrong (too slow) Standard CT
+cannot hide other parts' speed losses.
+
+Rows with nothing produced show "—", never 0 %.
+
+Example — 31-Jul Shift 1: A 65.3 % × P 75.9 % × Q 100 % = **OEE 49.6 %**.
+
+Required Time (= Plan Qty × Standard CT) and Plan Qty are still shown for
+plan tracking but are no longer part of OEE. With no Planning Config entry the
+plan falls back to ceil(Components × 1.05).
 
 ---
 
-## 6. Downtime Report (`DowntimeReport.jsx`)
+## 5. Page notes
 
-Built from §2.1 (Downtime/Idle split) and §2.2 (changeovers) directly, plus two more rollups:
+| Page | Shows |
+|---|---|
+| **Production Report** | One row per date + shift + part, in production order (earliest Started first; planned-but-not-produced rows last). Time columns, Slow Loading, Minor Stops (+ optional Minor Stop Times), Total Time, A/P/Q/OEE. |
+| **Dashboard / Overview** | Same totals for "Today" (08:00 → 08:00 next day, end exclusive) or the selected shift's window. |
+| **OEE Report** | Same totals for the queried range; daily rows per EventDate. Quality-log rejects override Q. |
+| **Downtime Report** | Merged Downtime / Idle, changeovers (gap between parts − 5 min standard), reasons from the downtime log. |
+| **Hourly Report** | Per clock hour: Components, downtime (merged stops split across the hours they cover), **Target** and **Achieved %**. |
+| **Quality Report** | Components (placeholders excluded) vs quality-log rejects. |
 
+### Hourly Target
 ```
-Loss Breakdown (donut)   = [briefDowntimeMins, idleMins, changeoverOverrunMins]
-Loss by Reason (bar)     = Σ duration grouped by PartProcessDowntimeLog.ReasonName (top 8)
-Loss by Department (bar) = Σ duration grouped by PartProcessDowntimeLog.Category
+available = minutes of the hour inside the window − logged break minutes
+target    = Σ over parts running that hour:
+              (part's share of stroke time) × available ÷ Standard CT
 ```
-A logged downtime entry's `ReasonName`/`Category` is matched back to its machine event by `EventId` when available, else falls back to "Unassigned."
+An hour with no stroke uses the part on the machine (last before, else next),
+so a breakdown hour shows its lost target. Parts without Standard CT add no
+target. The tea break is not logged by the machine, so it is not subtracted.
 
 ---
 
-## 7. Hourly Report (`HourlyReport.jsx`)
+## 6. Shift-end email (`cron-jobs/shift-end-report.js`)
 
-Buckets every Production/Downtime record by **the hour-of-day its `StartTime` falls in**, compounded with its resolved shift (so a 19:55 cycle and a 20:05 cycle — straddling a shift change — land in different buckets even though they're the same clock hour):
-
-```
-key = `${shiftName}__${hour}`
-bucket.qty          += PartsQty                       (Production rows)
-bucket.componentQty  += componentQty (§2.3)
-bucket.downtimeCount += 1; bucket.downtimeSecs += duration   (Downtime rows)
-```
-**Example:** Records at 08:12, 08:47, 09:03 in Shift 1 → two buckets: `Shift 1__8` (sums the 08:12 + 08:47 qty) and `Shift 1__9` (the 09:03 qty alone).
-
-"Part Total Count" sums each part's qty across the **whole** queried range (not per-hour), then nets off `RejectedQty` from the quality log the same way as §5.
+Attaches the **Production Report** and **Downtime Report** (Excel) for the shift
+that just ended, built server-side with the same rules as §2–§4:
+`buildShiftReport` (rows, totals, cards: Runtime, Downtime, Idle, Slow
+loading, Minor stops, Machine OEE) and `buildDowntimeReportBlocks` (events,
+changeovers, Loss Summary with merged Total Downtime). Alerts compare the shift
+OEE / downtime / reject rate against the thresholds; an OEE of "—" never alerts.
 
 ---
 
-## 8. Planning Config target vs. actual (Dashboard "Model Breakdown")
+## 7. Known limitations
 
-```
-plannedQty(model, date) = Σ ProductionPlans.TargetQty
-                           where SapCode matches the model's material
-                             AND PlanDate = date
-                             AND Status ≠ false/0
-```
-The Dashboard's Model Breakdown table shows the **union** of "produced today" and "planned for today" — a freshly uploaded plan shows its Target immediately with `Produced = 0`, it doesn't wait for production to start. Matching key is the part's resolved SAP code (§2.4), not the raw model string, so a plan uploaded against SAP code `1140239` shows up against whichever machine produces a part that resolves to that same code.
-
-**Example:** Planning Config has `SapCode=1140239, TargetQty=200, PlanDate=2026-04-22`. Dashboard viewed on 2026-04-22 shows a "PC/EMB INNER BTM…" row with `Target=200` even if `Produced=0` because that machine hasn't run yet that day.
-
----
-
-## 9. Emailed PDF reports (`Backend/services/reportData.service.js`)
-
-The shift-end email cron and "Send Test Mail" attach PDFs built from the **same formulas as §4–§7**, computed server-side for one specific shift+date occurrence (not a free date range) — so the numbers match what you'd see on the report pages for that exact shift:
-
-- **Production Report PDF** → §4's `aggregateRecords` (backend port), via `buildShiftReport`.
-- **Quality Report PDF** → §5's model-wise accepted/rejected, plus a donut + bar chart rendered headlessly (no browser) with `chart.js` + `@napi-rs/canvas`.
-- **Downtime Report PDF** → §6's downtime events, changeovers, and the three loss-breakdown charts.
-- **Hourly Report PDF** → §7's hour buckets, model breakdown, and part totals.
-
-One difference from the live report pages: the backend's `aggregateRecords` (Production Report PDF) still uses Plan Qty's older fallback (`actualQty × 1.05`, not the component-qty-aware version) and a slightly older `sheetCT`/Performance formula — it predates the most recent frontend fixes (component-unit Plan Qty, corrected Sheet CT divide-down). Numbers will be close but not byte-for-byte identical to the live Production Report page until that backend copy is updated to match.
+* **Duplicate strokes**: the feed sometimes sends one stroke twice (two event
+  ids, same start). Time is counted once, but **Components** still include the
+  duplicate (e.g. 30-Jul 1127020: 711 shown, 657 real).
+* **Changeover overrun** (Downtime Report) can overlap logged downtime when the
+  machine logged the part-change gap as downtime too — don't add the two.
+* **Unlogged part changes** (gap between two different parts with no downtime
+  event) are in no time column yet, so Σ Total Time can be a few minutes short.
+* **Standard CT / loading allowance quality**: e.g. 1127020 Standard CT 18 s was
+  not updated when components per sheet changed 1 → 3 (should be ≈ 6 s);
+  1143132 loading allowance is 0 s (measured ≈ 33 s). 361 materials have no
+  Standard CT.
+* **Q** is 100 % unless rejects are logged — the machine's quality flag is
+  always GOOD.

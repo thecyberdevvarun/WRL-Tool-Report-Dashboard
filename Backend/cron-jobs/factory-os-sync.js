@@ -36,13 +36,13 @@ const istDate = (offsetDays = 0) => {
 
 const runSync = (date) => new Promise((resolve) => {
   const startedAt = new Date();
-  const env = {
-    ...process.env,
-    FOS_USER: process.env.FOS_USER || "western_user",
-    FOS_PASS: process.env.FOS_PASS || "test",
-  };
+  // FactoryOS credentials come only from Backend/.env (FOS_USER / FOS_PASS),
+  // passed through process.env — no built-in fallback login. If they're
+  // missing, the sync script fails with "Missing FactoryOS credentials" and
+  // the run is logged as Failed in PartProcessSyncLog.
+  const env = { ...process.env };
   execFile(process.env.PYTHON_BIN || "python", [
-    path.join(scriptsDir, "sync_factoryos_part_process_events.py"), "--date", date,
+    path.join(scriptsDir, "sync-factoryos-part-process-events.py"), "--date", date,
   ], { cwd: path.resolve(scriptsDir, ".."), env, timeout: 360_000, maxBuffer: 1024 * 1024 }, async (error, stdout, stderr) => {
     if (error) {
       const message = (stderr || error.message).trim();
@@ -66,7 +66,7 @@ const runSync = (date) => new Promise((resolve) => {
 // pick that tail up once the calendar date rolls over, so it silently stays
 // missing forever. Re-syncing yesterday's date on every tick closes that gap:
 // whenever FactoryOS finishes finalising an overnight shift's tail, the next
-// 5-minute tick picks it up. sync_factoryos_part_process_events.py itself
+// 5-minute tick picks it up. sync-factoryos-part-process-events.py itself
 // re-derives each event's true calendar EventDate from its own shift window,
 // so this is safe to run indefinitely without re-mistagging anything.
 const syncCycle = async () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * SQL Server writer used by sync_factoryos_part_process_events.py.
+ * SQL Server writer used by sync-factoryos-part-process-events.py.
  *
  * UPSERT_SQL's UPDATE SET list deliberately never includes Status — that
  * column is a manual soft-exclude flag (1 = included in reports, 0 =
