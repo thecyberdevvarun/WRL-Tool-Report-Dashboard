@@ -9,8 +9,8 @@ share the same "event_id", which previously caused distinct downtime events to
 collapse into one row and silently drop data.
 
 Examples (run from Backend):
-    python scripts/sync_factoryos_part_process_events.py --date 2026-07-14
-    python scripts/sync_factoryos_part_process_events.py --date 2026-07-14 --dry-run
+    python scripts/sync-factoryos-part-process-events.py --date 2026-07-14
+    python scripts/sync-factoryos-part-process-events.py --date 2026-07-14 --dry-run
 
 Configuration is read from environment variables.  When run from this project,
 Backend/.env is also loaded for convenience. Set FOS_USER and FOS_PASS for
@@ -237,7 +237,7 @@ def database_connection() -> pyodbc.Connection:
 
 def write_with_node(rows: list[tuple]) -> None:
     """Write through the app's verified mssql driver, avoiding ODBC TLS failures."""
-    writer = Path(__file__).with_name("write_part_process_events.mjs")
+    writer = Path(__file__).with_name("write-part-process-events.mjs")
     try:
         result = subprocess.run(
             ["node", str(writer)], input=json.dumps(rows), text=True,
