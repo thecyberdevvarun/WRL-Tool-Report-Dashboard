@@ -69,9 +69,9 @@ const MODEL_COLORS = [
   "#84cc16",
 ];
 
-// Day shift: 07:00–18:59 → day; 19:00–06:59 → night
-const DAY_START = 7;
-const DAY_END = 19;
+// Day shift: 08:00–20:00 AND → day; Night shift: 20:00–08:00 → night
+const DAY_START = 8;
+const DAY_END = 20;
 const isDay = (h) => h >= DAY_START && h < DAY_END;
 
 const heatBg = (frac) => {
