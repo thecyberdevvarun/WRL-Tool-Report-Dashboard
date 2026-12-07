@@ -112,7 +112,9 @@ const NFCReport = () => {
           );
           return pageNumber === 1 ? res.data.data : [...prev, ...uniqueNew];
         });
-        if (pageNumber === 1) setTotalCount(res.data.totalCount);
+        if (pageNumber === 1) {
+          setTotalCount(Number(res.data.totalCount) || 0);
+        }
         setHasMore(res.data.data.length > 0);
       }
     } catch {
