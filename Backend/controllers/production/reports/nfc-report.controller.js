@@ -86,8 +86,11 @@ FilteredData AS (
         AND b.ActivityOn BETWEEN @startTime AND @endTime
 )
 
-SELECT *
-FROM FilteredData;
+SELECT
+    *,
+    COUNT(*) OVER() AS totalCount
+FROM FilteredData
+ORDER BY CreatedOn DESC;
     `;
 
     const result = await request.query(query);
@@ -286,8 +289,11 @@ FilteredData AS (
         AND b.ActivityOn BETWEEN @startTime AND @endTime
 )
 
-SELECT *
-FROM FilteredData;
+SELECT
+    *,
+    COUNT(*) OVER() AS totalCount
+FROM FilteredData
+ORDER BY CreatedOn DESC;
     `;
 
     const result = await request.query(query);
