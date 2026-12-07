@@ -45,6 +45,9 @@ const ConsolidatedReport = lazy(
     import("../pages/Production/Reports/ConsolidatedReport/ConsolidatedReport"),
 );
 const NFCReport = lazy(() => import("../pages/Production/Reports/NFCReport"));
+const SerialTrackingReport = lazy(
+  () => import("../pages/Production/Reports/SerialTrackingReport"),
+);
 const TotalProduction = lazy(
   () => import("../pages/Production/Reports/TotalProduction"),
 );
@@ -101,6 +104,9 @@ const DispatchReport = lazy(
 );
 const FGDispatchReport = lazy(
   () => import("../pages/Logistic/Reports/UnloadingStatus"),
+);
+const UnloadingPending = lazy(
+  () => import("../pages/Logistic/Reports/UnloadingPending"),
 );
 const DispatchUnloading = lazy(
   () => import("../pages/Logistic/Reports/FGUnloadingReport"),
@@ -403,6 +409,12 @@ export const ROUTE_CONFIG = [
         group: "reports",
       },
       {
+        path: "/production/serial-tracking-report",
+        label: "Serial Tracking Report",
+        component: SerialTrackingReport,
+        group: "reports",
+      },
+      {
         path: "/production/nfc-report",
         label: "NFC Report",
         component: NFCReport,
@@ -687,6 +699,12 @@ export const ROUTE_CONFIG = [
         path: "/dispatch/fg-dispatchReport",
         label: "Unloading Status",
         component: FGDispatchReport,
+        group: "report",
+      },
+      {
+        path: "/dispatch/unloading-pending",
+        label: "Unloading Pending",
+        component: UnloadingPending,
         group: "report",
       },
       {

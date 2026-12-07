@@ -4,23 +4,24 @@ import toast from "react-hot-toast";
 import { baseURL } from "../../../assets/assets";
 import DateTimePicker from "../../../components/ui/DateTimePicker";
 
-import { FiSearch, FiTable, FiBarChart2 } from "react-icons/fi";
-import { BsCalendarDay, BsCalendarCheck, BsCalendarRange } from "react-icons/bs";
-import { AiOutlineLoading3Quarters } from "react-icons/ai";
-import { MdOutlineSpeed } from "react-icons/md";
-
-// ─── Spinner ──────────────────────────────────────────────────────────────────
-const Spinner = ({ size = 16 }) => (
-  <AiOutlineLoading3Quarters size={size} className="animate-spin text-violet-400 inline-block" />
-);
-
-// ─── Stat Card ────────────────────────────────────────────────────────────────
-const StatCard = ({ label, value }) => (
-  <div className="flex flex-col gap-0.5 px-5 py-3 rounded-xl bg-violet-50 border border-violet-200">
-    <span className="text-[10px] uppercase tracking-widest text-violet-500 font-semibold">{label}</span>
-    <span className="text-2xl font-black tabular-nums text-violet-700">{value ?? "—"}</span>
-  </div>
-);
+import {
+  ReportPage,
+  FilterCard,
+  QueryButton,
+  QuickRange,
+  ReportContainer,
+  SectionBar,
+  SidePanel,
+  ToggleGroup,
+  PanelLoader,
+  EmptyRow,
+  tableCls,
+  thCls,
+  thSideCls,
+  trCls,
+  tdMono,
+  tdText,
+} from "../../../components/ui/OverviewReportUI";
 
 // ─── Report type config ─────────────────────────────────────────────────────
 // All three "detail" endpoints return the same shape (Hour Number / Time Hour /
@@ -63,53 +64,45 @@ const REPORT_TYPES = [
 
 // ─── Detail table (shared shape across all report types) ───────────────────
 const DetailTable = ({ data }) => (
-  <div className="flex-1 overflow-auto">
-    <table className="min-w-full text-xs">
-      <thead className="sticky top-0 z-10 bg-white border-b border-slate-100">
-        <tr>
-          {["Hour Number", "Time Hour", "Count"].map((h) => (
-            <th
-              key={h}
-              className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-slate-400 font-semibold whitespace-nowrap"
-            >
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {data.map((row, index) => (
-          <tr key={index} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-            <td className="px-3 py-2 text-slate-600 font-mono">{row.HOUR_NUMBER}</td>
-            <td className="px-3 py-2 text-slate-600 font-mono whitespace-nowrap">{row.TIMEHOUR}</td>
-            <td className="px-3 py-2 font-bold text-violet-600 tabular-nums">{row.COUNT}</td>
-          </tr>
+  <table className={tableCls}>
+    <thead>
+      <tr>
+        {["Hour Number", "Time Hour", "Count"].map((h) => (
+          <th key={h} className={thCls}>
+            {h}
+          </th>
         ))}
-        {data.length === 0 && (
-          <tr>
-            <td colSpan={3} className="py-20 text-center">
-              <FiTable size={36} className="mx-auto mb-3 text-slate-200" />
-              <p className="text-sm font-semibold text-slate-300">No records found</p>
-              <p className="text-xs text-slate-300 mt-1">Select a time range and Report Type, then click Query</p>
-            </td>
+      </tr>
+    </thead>
+    <tbody>
+      {data.length > 0 ? (
+        data.map((row, index) => (
+          <tr key={index} className={trCls}>
+            <td className={tdMono}>{row.HOUR_NUMBER}</td>
+            <td className={tdMono}>{row.TIMEHOUR}</td>
+            <td className={`${tdMono} font-bold`}>{row.COUNT}</td>
           </tr>
-        )}
-      </tbody>
-    </table>
-  </div>
+        ))
+      ) : (
+        <EmptyRow
+          colSpan={3}
+          message="No data found. Select a time range and report type, then click Query."
+        />
+      )}
+    </tbody>
+  </table>
 );
 
 // ─── Summary table (columns driven by the active report type) ──────────────
-const SummaryTable = ({ data, columns }) => (
-  <div className="flex-1 overflow-auto">
-    <table className="min-w-full text-xs">
-      <thead className="sticky top-0 z-10 bg-white border-b border-slate-100">
+const SummaryTable = ({ data, columns }) =>
+  data.length === 0 ? (
+    <p className="text-center text-slate-400 text-xs py-10">No summary yet.</p>
+  ) : (
+    <table className={tableCls}>
+      <thead>
         <tr>
           {columns.map((c) => (
-            <th
-              key={c.key}
-              className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-slate-400 font-semibold whitespace-nowrap"
-            >
+            <th key={c.key} className={thSideCls}>
               {c.header}
             </th>
           ))}
@@ -117,27 +110,17 @@ const SummaryTable = ({ data, columns }) => (
       </thead>
       <tbody>
         {data.map((row, index) => (
-          <tr key={index} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
+          <tr key={index} className={trCls}>
             {columns.map((c) => (
-              <td key={c.key} className="px-3 py-2 text-slate-600 whitespace-nowrap">
+              <td key={c.key} className={tdText}>
                 {row[c.key]}
               </td>
             ))}
           </tr>
         ))}
-        {data.length === 0 && (
-          <tr>
-            <td colSpan={columns.length} className="py-20 text-center">
-              <FiBarChart2 size={36} className="mx-auto mb-3 text-slate-200" />
-              <p className="text-sm font-semibold text-slate-300">No summary yet</p>
-              <p className="text-xs text-slate-300 mt-1">Run a query to see the breakdown</p>
-            </td>
-          </tr>
-        )}
       </tbody>
     </table>
-  </div>
-);
+  );
 
 const pad = (n) => (n < 10 ? "0" + n : n);
 const fmt = (d) =>
@@ -170,7 +153,9 @@ const DispatchPerformanceReport = () => {
       setDispatchSummaryData(summRes?.data?.data || []);
     } catch (error) {
       console.error("Failed to fetch Dispatch Performance Report:", error);
-      toast.error("Failed to fetch Dispatch Performance Report data. Please try again.");
+      toast.error(
+        "Failed to fetch Dispatch Performance Report data. Please try again.",
+      );
     } finally {
       loaderFn(false);
     }
@@ -222,173 +207,107 @@ const DispatchPerformanceReport = () => {
   }, []);
 
   const anyLoading = ydayLoading || todayLoading || monthLoading;
+  const loadingKey = ydayLoading
+    ? "yday"
+    : todayLoading
+      ? "today"
+      : monthLoading
+        ? "mtd"
+        : null;
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-slate-50">
-      {/* ── Page Header ── */}
-      <div className="bg-white border-b border-slate-200 px-6 py-4 flex items-center gap-3 shadow-sm shrink-0">
-        <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-violet-100 text-violet-600">
-          <MdOutlineSpeed size={22} />
+    <ReportPage
+      title="Dispatch Performance Report"
+      subtitle="Units-per-hour throughput by vehicle, model, or category"
+      stats={[
+        { label: "Hourly Rows", value: dispatchData.length, color: "blue" },
+        {
+          label: "Summary Rows",
+          value: dispatchSummaryData.length,
+          color: "emerald",
+          hidden: dispatchSummaryData.length === 0,
+        },
+      ]}
+    >
+      <FilterCard
+        extra={
+          <ToggleGroup
+            options={REPORT_TYPES}
+            value={dispatchType}
+            onChange={setDispatchType}
+          />
+        }
+      >
+        <div className="min-w-46.25 flex-1">
+          <DateTimePicker
+            label="Start Time"
+            name="startTime"
+            value={startTime}
+            onChange={(e) => setStartTime(e.target.value)}
+          />
         </div>
-        <div>
-          <h1 className="text-lg font-black tracking-tight text-slate-800 leading-none">
-            Dispatch Performance Report
-          </h1>
-          <p className="text-xs text-slate-400 mt-0.5">Units-per-hour throughput by vehicle, model, or category</p>
+        <div className="min-w-46.25 flex-1">
+          <DateTimePicker
+            label="End Time"
+            name="endTime"
+            value={endTime}
+            onChange={(e) => setEndTime(e.target.value)}
+          />
         </div>
-        <div className="ml-auto flex items-center gap-3">
-          {dispatchSummaryData.length > 0 && (
-            <StatCard label="Summary Rows" value={dispatchSummaryData.length} />
-          )}
+        <div className="flex items-center gap-2 pb-0.5 flex-wrap">
+          <QueryButton onClick={handleQuery} loading={loading} />
+          <QuickRange
+            loadingKey={loadingKey}
+            disabled={anyLoading || loading}
+            onPick={(k) => runQuickFilter(k === "today" ? "tday" : k)}
+          />
         </div>
-      </div>
+      </FilterCard>
 
-      <div className="flex-1 min-h-0 overflow-hidden px-6 py-5 flex flex-col gap-4">
-        {/* ── Filter Bar ── */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm shrink-0">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex-1 min-w-[170px]">
-              <DateTimePicker
-                label="Start Time"
-                name="startTime"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-              />
-            </div>
-            <div className="flex-1 min-w-[170px]">
-              <DateTimePicker
-                label="End Time"
-                name="endTime"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-              />
-            </div>
-
-            <button
-              onClick={handleQuery}
-              disabled={loading}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white text-sm font-bold transition-all shadow-sm cursor-pointer disabled:cursor-not-allowed"
-            >
-              {loading ? <Spinner size={14} /> : <FiSearch size={14} />}
-              Query
-            </button>
-
-            {/* Divider */}
-            <div className="hidden md:block w-px h-9 bg-slate-200 mx-1" />
-
-            {/* Quick Filters */}
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Quick</span>
-              {[
-                {
-                  key: "yday",
-                  label: "Yesterday",
-                  icon: <BsCalendarDay size={13} />,
-                  isLoading: ydayLoading,
-                  cls: "bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-700",
-                },
-                {
-                  key: "tday",
-                  label: "Today",
-                  icon: <BsCalendarCheck size={13} />,
-                  isLoading: todayLoading,
-                  cls: "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700",
-                },
-                {
-                  key: "mtd",
-                  label: "MTD",
-                  icon: <BsCalendarRange size={13} />,
-                  isLoading: monthLoading,
-                  cls: "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700",
-                },
-              ].map(({ key, label, icon, isLoading, cls }) => (
-                <button
-                  key={key}
-                  onClick={() => runQuickFilter(key)}
-                  disabled={anyLoading}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${cls}`}
-                >
-                  {isLoading ? <Spinner size={12} /> : icon}
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Report type */}
-          <div className="flex flex-wrap items-center gap-2 pt-3 mt-3 border-t border-slate-100">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mr-1">Report Type</span>
-            {REPORT_TYPES.map((rt) => (
-              <button
-                key={rt.value}
-                onClick={() => setDispatchType(rt.value)}
-                className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                  dispatchType === rt.value
-                    ? "bg-violet-600 text-white border-violet-600 shadow-sm"
-                    : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                {rt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* ── Tables Row ── */}
-        <div className="flex-1 min-h-0 flex gap-4 items-stretch">
-          {/* Detail Table */}
-          <div className="flex-1 min-w-0 bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
-            <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
-              <FiTable size={14} className="text-slate-400" />
-              <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">{activeReport.label}</span>
-              {dispatchData.length > 0 && (
-                <span className="ml-auto bg-slate-200 text-slate-500 text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums">
-                  {dispatchData.length.toLocaleString()}
-                </span>
+      <ReportContainer
+        title={activeReport.label}
+        right={
+          <span className="text-[11px] text-slate-400">
+            {dispatchData.length} records
+          </span>
+        }
+      >
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+            <SectionBar title="Hourly Details" />
+            <div className="flex-1 min-h-0 min-w-0 overflow-auto">
+              {loading || anyLoading ? (
+                <PanelLoader />
+              ) : (
+                <DetailTable data={dispatchData} />
               )}
             </div>
-            {loading ? (
-              <div className="flex-1 flex items-center justify-center gap-2 text-slate-400 text-sm">
-                <Spinner /> Loading records…
-              </div>
-            ) : (
-              <DetailTable data={dispatchData} />
-            )}
           </div>
 
-          {/* Summary Panel — width scales with column count (Vehicle UPH's
-              4 columns incl. long Session ID strings need more room than
-              Category UPH's 2) so nothing gets clipped */}
-          <div
-            className={`${
+          {/* Summary panel width scales with its column count so long
+              Session IDs (Vehicle UPH) are not clipped */}
+          <SidePanel
+            title="Summary"
+            width={
               activeReport.summaryColumns.length >= 4
-                ? "w-[460px]"
+                ? "w-115"
                 : activeReport.summaryColumns.length === 3
-                  ? "w-[340px]"
-                  : "w-[240px]"
-            } flex-shrink-0 bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col`}
+                  ? "w-105"
+                  : "w-72"
+            }
           >
-            <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
-              <FiBarChart2 size={14} className="text-slate-400" />
-              <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">Summary</span>
-              {dispatchSummaryData.length > 0 && (
-                <span className="ml-auto bg-slate-200 text-slate-500 text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums">
-                  {dispatchSummaryData.length.toLocaleString()}
-                </span>
-              )}
-            </div>
-            {loading ? (
-              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-slate-400 text-sm">
-                <Spinner size={22} />
-                <span>Calculating…</span>
-              </div>
+            {loading || anyLoading ? (
+              <PanelLoader text="Calculating…" />
             ) : (
-              <SummaryTable data={dispatchSummaryData} columns={activeReport.summaryColumns} />
+              <SummaryTable
+                data={dispatchSummaryData}
+                columns={activeReport.summaryColumns}
+              />
             )}
-          </div>
+          </SidePanel>
         </div>
-      </div>
-    </div>
+      </ReportContainer>
+    </ReportPage>
   );
 };
 

@@ -112,6 +112,7 @@ import {
   getScrapDetailsSummary,
 } from "../controllers/production/traceability/scrap-details.controller.js";
 import { fetchModelTrendReport } from "../controllers/production/trend/model-trend.controller.js";
+import { getSerialTrackingReport } from "../controllers/production/reports/serial-tracking.controller.js";
 
 const router = express.Router();
 
@@ -333,6 +334,9 @@ router.get("/unit-summary", authenticate, getUnitSummary);
 // -----------------> NFC Report
 router.get("/nfc-details", authenticate, getNfcReoprts);
 router.get("/export-nfc-report", authenticate, nfcReportExportData);
+
+// -----------------> Serial Tracking Report
+router.get("/serial-tracking", authenticate, getSerialTrackingReport);
 router.get("/yday-nfc-report", authenticate, getQuickFiltersNfcReports);
 router.get("/today-nfc-report", authenticate, getQuickFiltersNfcReports);
 router.get("/month-nfc-report", authenticate, getQuickFiltersNfcReports);

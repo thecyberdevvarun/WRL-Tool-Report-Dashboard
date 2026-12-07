@@ -25,4 +25,10 @@ export const MAIL_TASKS = [
     name: "Chemical Bulk Storage Daily Report",
     description: "Daily ISO/POLY tank consumption report, sent at 09:15.",
   },
+  {
+    key: "unloading_pending",
+    name: "Unloading Pending Daily Report",
+    description:
+      "FG units printed since 1 Aug 2026 but not yet unloaded, sent daily at 09:00 with the Excel list attached.",
+  },
 ];
