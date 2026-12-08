@@ -8,6 +8,7 @@ import {
   buildChemBulkStorageExcel,
 } from "./chemical-bulk-storage-report.service.js";
 import { sendChemBulkStorageReportMail } from "../emailTemplates/chemical-storage-system/chemBulkStorageReport.template.js";
+import { buildAndSendUnloadingPendingMail } from "../emailTemplates/dispatch-system/unloadingPendingReport.template.js";
 
 // "Send test" support for Mail Management. Each handler sends the REAL mail
 // (same builders/templates the cron uses) to ONE address.
@@ -143,6 +144,11 @@ const testChemicalReport = async (to) => {
   return "Sent today's chemical report";
 };
 
+const testUnloadingPending = async (to) => {
+  const total = await buildAndSendUnloadingPendingMail(global.pool1, to);
+  return `Sent the Unloading Pending report (${total} pending)`;
+};
+
 // keys = tasks the handler covers; run(to, selectedKeys, options) returns a message or throws.
 const TEST_HANDLERS = [
   {
@@ -155,6 +161,11 @@ const TEST_HANDLERS = [
     keys: ["chemical_bulk_storage"],
     label: "Chemical Report",
     run: testChemicalReport,
+  },
+  {
+    keys: ["unloading_pending"],
+    label: "Unloading Pending",
+    run: testUnloadingPending,
   },
 ];
 

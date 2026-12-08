@@ -16,6 +16,7 @@ import { startShiftEndReportCron } from "./cron-jobs/shift-end-report.js";
 import { startFactoryOsSyncCron } from "./cron-jobs/factory-os-sync.js";
 import { startAutoAddNotPlannedFgCron } from "./cron-jobs/autoadd-not-planned-fg.js";
 import { startChemBulkStorageReportCron } from "./cron-jobs/chemical-bulk-storage-report.js";
+import { startUnloadingPendingReportCron } from "./cron-jobs/unloading-pending-report.js";
 import { globalErrorHandler } from "./middlewares/error-handler.js";
 import { runMigrations } from "./config/migrations.js";
 import { runGarudaMigrations } from "./config/garuda-migrations.js";
@@ -132,6 +133,7 @@ if (process.env.ENABLE_CRON === "true") {
   startFactoryOsSyncCron();
   startAutoAddNotPlannedFgCron();
   startChemBulkStorageReportCron();
+  startUnloadingPendingReportCron();
   console.log("[Cron] Enabled (ENABLE_CRON=true).");
 } else {
   console.log(

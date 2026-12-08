@@ -23,6 +23,7 @@ import {
   removeDispatchErrorSerials,
 } from "../controllers/dispatch/remove-dispatch-error.controller.js";
 import { getFGDispatchReport } from "../controllers/dispatch/fg-dispatch-report.controller.js";
+import { getUnloadingPending } from "../controllers/dispatch/unloading-pending.controller.js";
 import { scanFgUnloading } from "../controllers/dispatch/fg-unloading-scan.controller.js";
 import {
   createOrResumeSession,
@@ -59,6 +60,7 @@ router.get("/fg-casting", authenticate, getDispatchMasterBySession);
 router.post("/material-gate-entry", authenticate, sendMaterialGateEntryAlertEmail);
 
 router.get("/fg-dispatch-report", authenticate, getFGDispatchReport);
+router.get("/unloading-pending", authenticate, getUnloadingPending);
 
 // -----------------> Error Log Routes
 router.get("/error-log", authenticate, getDispatchErrorLog);
