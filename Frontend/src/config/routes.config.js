@@ -28,9 +28,6 @@ const Status = lazy(() => import("../pages/ProductionPlaning/Status"));
 
 // ---------> Production Team Module
 const Overview = lazy(() => import("../pages/Production/Operations/Overview"));
-const WIPCapture = lazy(
-  () => import("../pages/Production/Operations/WIPCapture"),
-);
 const HourlyReport = lazy(
   () => import("../pages/Production/Reports/HourlyReport"),
 );
@@ -376,12 +373,6 @@ export const ROUTE_CONFIG = [
         path: "/production/overview",
         label: "Overview",
         component: Overview,
-        group: "operations",
-      },
-      {
-        path: "/production/wip-capture",
-        label: "WIP Capture",
-        component: WIPCapture,
         group: "operations",
       },
       {

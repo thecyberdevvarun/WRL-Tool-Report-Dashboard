@@ -6,10 +6,6 @@ import {
   fetchQuickFiltersData,
 } from "../controllers/production/operations/overview.controller.js";
 import {
-  captureWIP,
-  getLatestWIPCaptures,
-} from "../controllers/production/operations/wip-capture.controller.js";
-import {
   getHourlyCategoryCount,
   getHourlyModelCount,
   getHourlySummary,
@@ -126,10 +122,6 @@ router.get(
 router.get("/yday-fgdata", authenticate, fetchQuickFiltersData);
 router.get("/today-fgdata", authenticate, fetchQuickFiltersData);
 router.get("/month-fgdata", authenticate, fetchQuickFiltersData);
-
-// -----------------> WIP Capture
-router.post("/wip-capture", authenticate, captureWIP);
-router.get("/wip-latest", authenticate, getLatestWIPCaptures);
 
 // -----------------> Hourly Report
 router.get("/hourly-summary", authenticate, getHourlySummary);
