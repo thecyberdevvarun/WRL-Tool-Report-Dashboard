@@ -246,11 +246,6 @@ const BrazingReport = () => {
     fetchDataWithDates(dates.start, dates.end);
   };
 
-  useEffect(() => {
-    handleQuickFilter("today");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleQuery = () => {
     if (!startTime || !endTime) {
       toast.error("Please select both start and end date/time.");

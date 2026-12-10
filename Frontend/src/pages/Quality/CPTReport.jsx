@@ -264,13 +264,6 @@ const CPTReport = () => {
     fetchDataWithDates(dates.start, dates.end, 1, limit, area, resultType);
   };
 
-  // Default to Today's data on first load instead of sitting empty until a
-  // filter is picked.
-  useEffect(() => {
-    handleQuickFilter("today");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleQuery = () => {
     if (!startTime || !endTime) {
       toast.error("Please select both start and end date/time.");

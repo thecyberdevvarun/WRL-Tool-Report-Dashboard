@@ -258,17 +258,6 @@ const ESTReport = () => {
     setEndTime("");
   };
 
-  // Default to Today's data on first load — filters live in Redux so they
-  // survive navigating away and back; this only fires when nothing has been
-  // chosen yet, never overriding a range the user already picked.
-  useEffect(() => {
-    if (!filters.startDate || !filters.endDate) handleQuickFilter("today");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handlePageChange = (p) => dispatch(setPage(p));
-  const handleLimitChange = (l) => dispatch(setLimit(l));
-
   // ── Derived State ──────────────────────────────────────────────────────────
   const estData = reportData?.data || [];
   const summary = summaryData?.data;
