@@ -30,16 +30,6 @@ const pad = (n) => String(n).padStart(2, "0");
 const formatDate = (d) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-// Exact selected duration in hours, including partial hours.
-const getElapsedHours = (startTime, endTime) => {
-  if (!startTime || !endTime) return 0;
-  const start = new Date(String(startTime).replace(" ", "T")).getTime();
-  const end = new Date(String(endTime).replace(" ", "T")).getTime();
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
-    return 0;
-  return (end - start) / (1000 * 60 * 60);
-};
-
 const mapLinePerformance = (data = []) => {
   const lines = ["Freezer", "Chocolate", "Visi Cooler", "SUS"];
 
@@ -62,6 +52,13 @@ const mapLinePerformance = (data = []) => {
     };
   });
 };
+
+// The hourly endpoints return one row for each date/hour bucket that had
+// production. Count those rows instead of using the selected range duration.
+const getActiveHours = (rows = []) => (Array.isArray(rows) ? rows.length : 0);
+
+const getActiveHoursFromStreams = (...streams) =>
+  Math.max(0, ...streams.map((rows) => getActiveHours(rows)));
 
 // -- Constants ------------------------------------------------------------------
 const LINE_TABS = [
@@ -169,10 +166,6 @@ const LineHourlyReport = () => {
 
   const API = `${baseURL}prod`;
   const isMultiDay = lineType === "multi_day";
-  const elapsedHours = getElapsedHours(
-    appliedParams.StartTime,
-    appliedParams.EndTime,
-  );
 
   // -- Fetch ------------------------------------------------------------------
   const fetchForType = useCallback(
@@ -776,6 +769,53 @@ const LineHourlyReport = () => {
     return configs[lineType] || [];
   }, [apiData, lineType]);
 
+  // Attach the active production-hour count from each line's own hourly data.
+  const linePerformanceData = useMemo(() => {
+    const d = apiData;
+    let performanceRows = [];
+    let activeHoursByLine = {};
+
+    if (lineType === "final_line") {
+      performanceRows = d.finalLinePerformance;
+      activeHoursByLine = {
+        Freezer: getActiveHours(d.finalFreezer),
+        Chocolate: getActiveHours(d.finalChoc),
+        "Visi Cooler": getActiveHours(d.visiFinal),
+        SUS: getActiveHours(d.finalSUS),
+      };
+    } else if (lineType === "final_loading") {
+      performanceRows = d.finalLoadingLinePerformance;
+      activeHoursByLine = {
+        Freezer: getActiveHours(d.finalFreezerLoading),
+        Chocolate: getActiveHours(d.finalChocLoading),
+        "Visi Cooler": getActiveHours(d.visiLoading),
+        SUS: getActiveHours(d.finalSUSLoading),
+      };
+    } else if (lineType === "post_Foaming") {
+      performanceRows = d.postLinePerformance;
+      activeHoursByLine = {
+        // These three freezer streams are separate queries. Their exact union
+        // cannot be reconstructed because the API returns TIMEHOUR but omits
+        // the full date/hour key. Use the largest stream count as a conservative
+        // estimate rather than adding potentially overlapping hours.
+        Freezer: getActiveHoursFromStreams(d.postGrpA, d.postGrpB, d.postFOW),
+        Chocolate: getActiveHours(d.postChoc),
+        "Visi Cooler": getActiveHours(d.visiPost),
+        SUS: getActiveHours(d.postSUS),
+      };
+    } else if (lineType === "Foaming") {
+      performanceRows = d.foamLinePerformance;
+      activeHoursByLine = {
+        Freezer: getActiveHoursFromStreams(d.foamA, d.foamB),
+      };
+    }
+
+    return performanceRows.map((row) => ({
+      ...row,
+      ActiveHours: activeHoursByLine[row.category] || 0,
+    }));
+  }, [apiData, lineType]);
+
   // -- Grid layout helpers ----------------------------------------------------
   const is7 = widgetConfig.length === 7;
   const is6 = widgetConfig.length === 6;
@@ -1037,9 +1077,8 @@ const LineHourlyReport = () => {
                         {wc.isLinePerformance ? (
                           <LinePerformanceWidget
                             title={wc.title}
-                            data={wc.data}
+                            data={linePerformanceData}
                             icon={wc.icon}
-                            elapsedHours={elapsedHours}
                           />
                         ) : wc.isCategoryPerformance ? (
                           <CategoryPerformanceWidget
