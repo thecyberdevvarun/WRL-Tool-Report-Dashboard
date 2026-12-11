@@ -8,6 +8,8 @@ import { baseURL } from "../../../assets/assets";
 ───────────────────────────────────────────────────────────────────────── */
 
 export const ENDPOINT = `${baseURL}dashboard/brazing-performance`;
+export const operatorPhotoUrl = (code) =>
+  code ? `${baseURL}dashboard/operator-photo/${encodeURIComponent(code)}` : null;
 export const REFRESH_MS = 15_000;
 
 // Efficiency colour bands (%)

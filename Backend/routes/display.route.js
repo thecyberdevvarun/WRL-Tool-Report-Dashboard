@@ -12,7 +12,10 @@ import {
   exportDashboardConfigs,
   importDashboardConfigs,
 } from "../controllers/display/production-dashboard.controller.js";
-import { getBrazingDashboard } from "../controllers/display/brazing-dashboard.controller.js";
+import {
+  getBrazingDashboard,
+  getOperatorPhoto,
+} from "../controllers/display/brazing-dashboard.controller.js";
 import multer from "multer";
 
 const upload = multer({
@@ -50,5 +53,9 @@ router.get("/loss-performance", getLossData);
 
 // ── Brazing Dashboard ──
 router.get("/brazing-performance", getBrazingDashboard);
+
+// ── Brazing Dashboard ──
+router.get("/brazing-performance", getBrazingDashboard);
+router.get("/operator-photo/:userCode", getOperatorPhoto); // public: TV has no login
 
 export default router;
