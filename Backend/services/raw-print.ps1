@@ -1,6 +1,8 @@
 # ADriverPrint.SendStringToPrinter: the string (ANSI code page, as Marshal.StringToCoTaskMemAnsi) sent as a RAW job
-# named "TIM_LABEL_PRINT" to a Windows printer. Usage: raw-print.ps1 <printer name> <base64 of the UTF-8 text>
+# named "TIM_LABEL_PRINT" to a Windows printer. Usage: raw-print.ps1 <printer name> <base64 of the UTF-8 text, or - to
+# read it from stdin>. Exits 1 when the spooler does not take the job.
 param([string]$Printer, [string]$Base64)
+if ($Base64 -eq "-") { $Base64 = [Console]::In.ReadToEnd().Trim() }
 $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Base64))
 Add-Type -TypeDefinition @"
 using System;
@@ -31,4 +33,4 @@ public static class RawPrint {
   }
 }
 "@
-[void][RawPrint]::Send($Printer, $text)
+if (-not [RawPrint]::Send($Printer, $text)) { exit 1 }

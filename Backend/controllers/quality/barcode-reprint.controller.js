@@ -8,13 +8,14 @@
 import { tryCatch } from "../../utils/try-catch.js";
 import { AppError } from "../../utils/app-error.js";
 import { execute, query, scalar } from "../../utils/garuda-db.js";
-import { printInProcess, printerDetail, printerOnline, printerOptions } from "../../services/label-print.service.js";
+import { buildInProcess, printerDetail, printerOnline, printerOptions, sendJob, withCopies } from "../../services/label-print.service.js";
 import { ctxOf, listShape, netString, pageOf, sizeOf, rangeOf, timeWhere } from "../../utils/garuda-convert.js";
 
 const FG_STAGE = 6;
 const NOT_A_LABEL = "No FG label, assembly or foaming barcode has this serial.";
 const MAX_CHECK = 500;
 const MAX_PRINT = 50;
+const MAX_COPIES = 10; // copies of each label in one reprint
 
 /** the label kind of a barcode row (see the top), or null when it is none of the three */
 function kindOf({ stage, labelProcess, labelStage, serial }) {
@@ -71,10 +72,41 @@ async function printSetup({ printer, remark }, ctx) {
   return { why, bp: await printerDetail(printer) };
 }
 
-/** one label printed again and logged in BarcodePrintTrail */
-async function printOne(label, { why, bp }, ctx) {
-  await printInProcess(label.barcodeNo, bp, ctx.userId);
-  await execute("Insert into BarcodePrintTrail(BarcodeNo,PrintedBy,Remark)Values(@b,@u,@r)", { b: netString(label.barcodeNo), u: ctx.userCode, r: why });
+/** the copies asked for (1 when not given), a whole number from 1 to MAX_COPIES */
+function copiesOf(value) {
+  if (value == null || value === "") return 1;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_COPIES) throw new AppError(`Copies must be a whole number from 1 to ${MAX_COPIES}.`, 400);
+  return n;
+}
+
+/** The labels printed again, `copies` of each, as ONE job to the printer: one connection (or spooler job) for the lot,
+ *  as separate jobs sent back to back were dropped by the printer after the first. Each label taken is marked printed
+ *  and logged in BarcodePrintTrail once per copy. A Map of label -> error for the ones not printed. */
+async function printLabels(labels, { why, bp }, copies, ctx) {
+  const failed = new Map();
+  const jobs = [];
+  for (const label of labels) {
+    try {
+      jobs.push({ label, prn: withCopies(await buildInProcess(label.barcodeNo, ctx.userId), copies) });
+    } catch (e) {
+      failed.set(label, e.message);
+    }
+  }
+  if (!jobs.length) return failed;
+  try {
+    await sendJob(jobs.map((j) => j.prn).join("\r\n"), bp);
+  } catch (e) {
+    for (const { label } of jobs) failed.set(label, e.message);
+    return failed;
+  }
+  const rows = Array.from({ length: copies }, (_, i) => `(${i})`).join(",");
+  for (const { label } of jobs) {
+    const b = netString(label.barcodeNo);
+    await execute("Update MaterialBarcode set PrintStatus=1 where BarcodeNo=@b", { b });
+    await execute(`Insert into BarcodePrintTrail(BarcodeNo,PrintedBy,Remark) select @b,@u,@r from (values ${rows}) v(n)`, { b, u: ctx.userCode, r: why });
+  }
+  return failed;
 }
 
 export const getReprintPrinters = tryCatch(async (req, res) => {
@@ -105,18 +137,21 @@ export const checkReprintLabels = tryCatch(async (req, res) => {
   res.json({ success: true, data: list.map((serial, i) => found[i] ?? { serial, error: NOT_A_LABEL }) });
 });
 
-/** { barcodeNo, printer, remark }: the label printed again */
+/** { barcodeNo, printer, remark, copies? }: the label printed again, `copies` times (1 to MAX_COPIES, default 1) */
 export const reprintLabel = tryCatch(async (req, res) => {
   const ctx = await ctxOf(req);
+  const copies = copiesOf(req.body?.copies);
   const setup = await printSetup(req.body ?? {}, ctx);
   const [label] = await lookup([netString(req.body?.barcodeNo)], "BarcodeNo", ctx.businessUnit);
   if (!label) throw new AppError(NOT_A_LABEL, 404);
-  await printOne(label, setup, ctx);
-  res.json({ success: true, data: { ...label, reprints: Number(label.reprints) + 1 } });
+  const error = (await printLabels([label], setup, copies, ctx)).get(label);
+  if (error) throw new AppError(error, 502);
+  res.json({ success: true, data: { ...label, copies, reprints: Number(label.reprints) + copies } });
 });
 
-/** { barcodeNos, printer, remark }: up to MAX_PRINT labels printed in order, one reason for all; a label that fails is
- *  reported and the rest go on. [{ barcodeNo, ok, error? }] */
+/** { barcodeNos, printer, remark, copies? }: up to MAX_PRINT labels printed in order, `copies` of each (1 to MAX_COPIES,
+ *  default 1), one reason for all, sent as one job; a label that fails is reported and the rest go on.
+ *  [{ barcodeNo, ok, error? }] */
 export const reprintLabels = tryCatch(async (req, res) => {
   const ctx = await ctxOf(req);
   const { barcodeNos } = req.body ?? {};
@@ -124,21 +159,15 @@ export const reprintLabels = tryCatch(async (req, res) => {
   if (barcodeNos.length > MAX_PRINT) throw new AppError(`Print at most ${MAX_PRINT} labels in one request.`, 400);
   const list = barcodeNos.map((b) => netString(b).trim());
   if (list.some((b) => !/^\d{1,18}$/.test(b))) throw new AppError("A barcode number is not valid.", 400);
+  const copies = copiesOf(req.body.copies);
   const setup = await printSetup(req.body, ctx);
   const labels = await lookup(list, "BarcodeNo", ctx.businessUnit);
-  const out = [];
-  for (const [i, label] of labels.entries()) {
-    if (!label) {
-      out.push({ barcodeNo: list[i], ok: false, error: NOT_A_LABEL });
-      continue;
-    }
-    try {
-      await printOne(label, setup, ctx);
-      out.push({ barcodeNo: list[i], serial: label.serial, ok: true });
-    } catch (e) {
-      out.push({ barcodeNo: list[i], serial: label.serial, ok: false, error: e.message });
-    }
-  }
+  const failed = await printLabels(labels.filter(Boolean), setup, copies, ctx);
+  const out = labels.map((label, i) => {
+    if (!label) return { barcodeNo: list[i], ok: false, error: NOT_A_LABEL };
+    const error = failed.get(label);
+    return error ? { barcodeNo: list[i], serial: label.serial, ok: false, error } : { barcodeNo: list[i], serial: label.serial, ok: true };
+  });
   res.json({ success: true, data: out });
 });
 
