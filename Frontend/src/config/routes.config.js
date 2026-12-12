@@ -116,12 +116,6 @@ const FGCasting = lazy(
 );
 const GateEntry = lazy(() => import("../pages/Logistic/Scanning/GateEntry"));
 const ErrorLog = lazy(() => import("../pages/Logistic/Log/ErrorLog"));
-const FGUnloadingScan = lazy(
-  () => import("../pages/Logistic/Scanning/FGUnloadingScan"),
-);
-const FGDispatchScan = lazy(
-  () => import("../pages/Logistic/Scanning/FGDispatchScan"),
-);
 
 // ---------> IOT Module
 // ── Configuration ─────────────────────────────────────────────────────────────
@@ -650,18 +644,6 @@ export const ROUTE_CONFIG = [
       { key: "log", label: "Logs" },
     ],
     items: [
-      {
-        path: "/dispatch/fg-unloading-scan",
-        label: "FG Unloading (Scan)",
-        component: FGUnloadingScan,
-        group: "scan",
-      },
-      {
-        path: "/dispatch/fg-dispatch-scan",
-        label: "FG Dispatch (Scan)",
-        component: FGDispatchScan,
-        group: "scan",
-      },
       {
         path: "/dispatch/dispatch-performance-report",
         label: "Dispatch Performance Report",
