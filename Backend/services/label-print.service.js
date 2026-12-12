@@ -80,24 +80,59 @@ export async function sendToIp(text, ip, port = 9100) {
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) throw new Error('Wrong IP Address!');
   if (!(await pingHost(ip))) return false;
   const bytes = Buffer.from([...text].map((ch) => (ch.charCodeAt(0) < 128 ? ch.charCodeAt(0) : 63)));
+  // true only once the connection has closed cleanly: the write callback fires when the bytes reach this machine's
+  // socket buffer, before the printer has them, so resolving there reported labels the printer never took
   return new Promise((resolve) => {
+    let ok = false;
     const s = net.connect({ host: ip, port, noDelay: true });
     s.setTimeout(20000);
-    s.on('connect', () => s.end(bytes, () => resolve(true)));
-    s.on('error', () => resolve(false));
+    s.on('connect', () => s.end(bytes, () => (ok = true)));
+    s.on('error', () => (ok = false));
     s.on('timeout', () => {
+      ok = false;
       s.destroy();
-      resolve(false);
     });
+    s.on('close', (hadError) => resolve(ok && !hadError));
   });
 }
 
-/** ADriverPrint.SendStringToPrinter: RAW job "TIM_LABEL_PRINT" through the Windows spooler (ANSI code page). */
+/** ADriverPrint.SendStringToPrinter: RAW job "TIM_LABEL_PRINT" through the Windows spooler (ANSI code page). The text
+ *  goes through stdin: a batch of labels is longer than a Windows command line takes. */
 export async function sendToDriver(printerName, text) {
   if (process.platform !== 'win32') return false;
   const script = fileURLToPath(new URL('./raw-print.ps1', import.meta.url));
-  await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, printerName, Buffer.from(text, 'utf8').toString('base64')], { windowsHide: true }).catch(() => {});
-  return true;
+  const job = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, printerName, '-'], { windowsHide: true });
+  job.child.stdin.end(Buffer.from(text, 'utf8').toString('base64'));
+  return job.then(
+    () => true,
+    () => false,
+  );
+}
+
+const MAX_QTY = 99999999; // ^PQ quantity limit
+/** The label printed `copies` times, with the label language's own quantity where it has one: every ZPL ^PQ quantity
+ *  multiplied (a tag with no ^PQ gets one before its last ^XZ, the label format: Zebra Designer tags open with a
+ *  setup-only format that must not get one), every SATO <ESC>Q likewise; any other language (or a ZPL tag with no ^XZ)
+ *  is sent that many times. A tag that prints 3 per label prints 3 x copies. */
+export function withCopies(prn, copies) {
+  const n = Math.trunc(Number(copies));
+  if (!(n > 1)) return prn;
+  const times = (q) => String(Math.min(MAX_QTY, Number(q) * n));
+  if (/\^PQ\d+/.test(prn)) return prn.replace(/\^PQ(\d+)/g, (_, q) => `^PQ${times(q)}`);
+  const lastXZ = prn.lastIndexOf('^XZ');
+  if (lastXZ >= 0 && prn.includes('^XA')) return `${prn.slice(0, lastXZ)}^PQ${n}${prn.slice(lastXZ)}`;
+  if (/\x1bQ\d+/.test(prn)) return prn.replace(/\x1bQ(\d+)/g, (_, q) => `\x1bQ${times(q)}`);
+  return Array(n).fill(prn).join('\r\n');
+}
+
+/** One print job (labels already built), to the printer's IP or else its Windows driver; throws when it is not taken.
+ *  A printer named "None", "" or "0" prints nothing, as the page's print step did. */
+export async function sendJob(prn, printer) {
+  if (printer.name === 'None' || printer.name === '' || printer.name === '0') return;
+  const ip = netString(printer.IP).trim();
+  // no retry: a job that failed part way may have printed some labels, and a retry would print them twice
+  const ok = ip !== '' && ip !== '0' ? await sendToIp(prn, ip) : await sendToDriver(netString(printer.driver).trim(), prn);
+  if (!ok) throw new Error(`The printer ${printer.name} did not take the labels: check that it is on and ready.`);
 }
 
 /** The pages' "IP given -> network, else driver" step (port "0" = 9100). */
@@ -153,8 +188,6 @@ export async function buildInProcess(barcodeNo, userId, now = new Date()) {
   prn = replaceAll(prn, '[PRINTDATE]', ddMMMyyyy(now));
   return replaceAll(prn, '[USER]', `${netString(userId)} On ${ddMMMyyyy(now)}`);
 }
-
-/** Build + deliver, as the page's print step did ("None"/""/"0" printer: nothing). */
 
 /** Build + deliver, as the page's print step did ("None"/""/"0" printer: nothing). Only the in-process label here. */
 export async function printInProcess(barcodeNo, printer, userId) {

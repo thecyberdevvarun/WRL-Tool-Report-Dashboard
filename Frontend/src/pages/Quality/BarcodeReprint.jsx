@@ -12,6 +12,7 @@ import HistoryTable from "../../components/ui/HistoryTable";
 
 const MAX = 500; // as the server checks at a time
 const PART = 25; // labels a request prints (the server takes up to 50)
+const MAX_COPIES = 10; // copies of each label (as the server checks)
 const KIND = { FG: "bg-emerald-50 text-emerald-700 border-emerald-200", Assembly: "bg-blue-50 text-blue-700 border-blue-200", Foaming: "bg-amber-50 text-amber-700 border-amber-200" };
 const STATE = {
   ready: ["bg-slate-100 text-slate-600 border-slate-200", "Ready"],
@@ -49,6 +50,28 @@ const ReasonField = ({ value, onChange, disabled, rows = 3 }) => (
   </div>
 );
 
+/** copies of each label, a whole number from 1 to MAX_COPIES */
+const clampCopies = (v) => Math.min(MAX_COPIES, Math.max(1, Math.trunc(Number(v)) || 1));
+const CopiesField = ({ value, onChange, disabled }) => (
+  <div>
+    <label htmlFor="reprint-copies" className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1">
+      Copies of each
+    </label>
+    <input
+      id="reprint-copies"
+      type="number"
+      min={1}
+      max={MAX_COPIES}
+      step={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value === "" ? "" : clampCopies(e.target.value))}
+      onBlur={() => onChange(clampCopies(value))}
+      disabled={disabled}
+      className="w-24 px-3 py-2 border border-slate-200 rounded-lg text-xs text-slate-700 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+    />
+  </div>
+);
+
 /** the business unit's printers, the only one chosen by itself */
 const usePrinters = () => {
   const [printers, setPrinters] = useState([]);
@@ -79,6 +102,7 @@ const OneLabel = () => {
   const [label, setLabel] = useState(null);
   const [finding, setFinding] = useState(false);
   const [remark, setRemark] = useState("");
+  const [copies, setCopies] = useState(1);
   const [printing, setPrinting] = useState(false);
   const { printers, printer, setPrinter } = usePrinters();
   const scanRef = useRef(null);
@@ -107,8 +131,8 @@ const OneLabel = () => {
     if (!printer) return toast.error("Select a printer.");
     setPrinting(true);
     try {
-      const done = (await axios.post(`${baseURL}quality/barcode-reprint`, { barcodeNo: label.barcodeNo, printer, remark })).data.data;
-      toast.success(`${done.kind} label ${done.serial} sent to the printer`);
+      const done = (await axios.post(`${baseURL}quality/barcode-reprint`, { barcodeNo: label.barcodeNo, printer, remark, copies: clampCopies(copies) })).data.data;
+      toast.success(`${done.kind} label ${done.serial} sent to the printer${done.copies > 1 ? ` (${done.copies} copies)` : ""}`);
       clear(); // ready for the next label
     } catch (err) {
       toast.error(message(err, "Reprint failed"));
@@ -176,6 +200,7 @@ const OneLabel = () => {
             <div className="grid gap-4">
               <SelectField label="Printer" options={printers} value={printer} onChange={(e) => !printing && setPrinter(e.target.value)} placeholder="Choose a printer…" />
               <ReasonField value={remark} onChange={setRemark} disabled={printing} />
+              <CopiesField value={copies} onChange={setCopies} disabled={printing} />
               <div className="flex flex-wrap gap-2">
                 <button onClick={print} disabled={printing || !remark.trim() || !printer} className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 cursor-pointer">
                   {printing ? <Spinner cls="w-3.5 h-3.5" /> : <Printer className="w-3.5 h-3.5" />} Reprint
@@ -198,6 +223,7 @@ const ManyLabels = () => {
   const [rows, setRows] = useState(null); // [{ serial, kind?, barcodeNo?, material?, jobCard?, error?, state? }]
   const [checking, setChecking] = useState(false);
   const [remark, setRemark] = useState("");
+  const [copies, setCopies] = useState(1);
   const [progress, setProgress] = useState(null); // { done, total } while printing
   const [confirm, setConfirm] = useState(null); // the labels to print, while asking
   const { printers, printer, setPrinter } = usePrinters();
@@ -209,6 +235,8 @@ const ManyLabels = () => {
   const printing = progress !== null;
   const toPrint = found.filter((r) => r.state === "ready");
   const toRetry = found.filter((r) => r.state === "failed");
+  const each = clampCopies(copies);
+  const count = (n) => (each > 1 ? `${plural(n, "label")} × ${each} copies` : plural(n, "label"));
 
   const check = async () => {
     if (serials.length > MAX) return toast.error(`Check at most ${MAX} serials at a time (${serials.length} given).`);
@@ -244,7 +272,7 @@ const ManyLabels = () => {
         const part = todo.slice(i, i + PART);
         mark(part, "printing");
         try {
-          const res = (await axios.post(`${baseURL}quality/barcode-reprint/many`, { barcodeNos: part.map((r) => String(r.barcodeNo)), printer, remark })).data.data;
+          const res = (await axios.post(`${baseURL}quality/barcode-reprint/many`, { barcodeNos: part.map((r) => String(r.barcodeNo)), printer, remark, copies: each })).data.data;
           mark(part, "failed", res);
           sent += res.filter((x) => x.ok).length;
         } catch (err) {
@@ -265,7 +293,7 @@ const ManyLabels = () => {
     const left = todo.length - done;
     if (left) toast(`${sent} printed, ${failed} failed, ${left} not sent${stop.current ? " (stopped)" : ""}`);
     else if (failed) toast.error(`${sent} printed, ${failed} failed: print the failed ones again`);
-    else toast.success(`${plural(sent, "label")} printed`);
+    else toast.success(`${count(sent)} printed`);
   };
 
   const printerName = printers.find((o) => o.value === printer)?.label ?? "the printer";
@@ -274,7 +302,7 @@ const ManyLabels = () => {
     <div className="grid gap-3 lg:grid-cols-10 items-start">
       {confirm && (
         <PopupModal
-          title={`Print ${plural(confirm.length, "label")}?`}
+          title={`Print ${count(confirm.length)}?`}
           description={`They are sent to ${printerName}, each logged with the reason given.`}
           confirmText="Print"
           cancelText="Cancel"
@@ -358,9 +386,10 @@ const ManyLabels = () => {
       {found.length > 0 && (
         <Card className="lg:col-span-10">
           <SectionLabel n={3} icon={Printer}>Print</SectionLabel>
-          <div className="grid items-end gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
+          <div className="grid items-end gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto_auto]">
             <SelectField label="Printer" options={printers} value={printer} onChange={(e) => !printing && setPrinter(e.target.value)} placeholder="Choose a printer…" />
             <ReasonField value={remark} onChange={setRemark} disabled={printing} rows={1} />
+            <CopiesField value={copies} onChange={setCopies} disabled={printing} />
             <div className="flex flex-wrap gap-2">
               {printing ? (
                 <button onClick={() => (stop.current = true)} className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50 cursor-pointer">
