@@ -13,6 +13,7 @@ const LINE_TARGET_UPH = {
 const LINE_HEADERS = [
   "Line",
   "Count",
+  "Active Hours",
   "Target UPH",
   "Actual UPH",
   "Achieved %",
@@ -23,23 +24,18 @@ const achievedColor = (p) =>
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-const LinePerformanceWidget = ({
-  title,
-  data = [],
-  icon: Icon,
-  elapsedHours = 0,
-}) => {
-  const hours = Number(elapsedHours) > 0 ? Number(elapsedHours) : 0;
-
+const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
   const total = data.reduce((s, r) => s + (Number(r.TotalCount) || 0), 0);
 
   const getRowMetrics = (row) => {
     const count = Number(row.TotalCount) || 0;
+    const activeHours = Number(row.ActiveHours) || 0;
     const targetUPH = LINE_TARGET_UPH[row.category] ?? 0;
-    const rawUPH = hours > 0 ? count / hours : 0;
+    const rawUPH = activeHours > 0 ? count / activeHours : 0;
 
     return {
       count,
+      activeHours,
       targetUPH,
       actualUPH: Math.round(rawUPH),
       achieved: targetUPH > 0 ? Math.round((rawUPH / targetUPH) * 100) : 0,
@@ -58,6 +54,7 @@ const LinePerformanceWidget = ({
           return [
             r.category,
             m.count,
+            m.activeHours,
             m.targetUPH,
             m.actualUPH,
             `${m.achieved}%`,
@@ -228,6 +225,8 @@ const LinePerformanceWidget = ({
                     <td style={{ ...td, color: "#1e293b" }}>
                       {m.count.toLocaleString()}
                     </td>
+
+                    <td style={{ ...td, color: "#64748b" }}>{m.activeHours}</td>
 
                     <td style={{ ...td, color: "#64748b" }}>{m.targetUPH}</td>
 

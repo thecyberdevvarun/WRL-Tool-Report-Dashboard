@@ -5,7 +5,6 @@ import { Search, Loader2, PackageOpen, RefreshCw, Mail, X } from "lucide-react";
 import SelectField from "../../../components/ui/SelectField.jsx";
 import ExportButton from "../../../components/ui/ExportButton.jsx";
 import { baseURL } from "../../../assets/assets.js";
-import UnloadingPendingMailDialog from "../../../components/Logistic/UnloadingPendingMailDialog";
 
 // FG units label-printed since 1 Aug 2026 but never scanned at FG Unloading.
 // Counterpart of the "Unloading Status" report. The backend returns rows
@@ -252,14 +251,6 @@ const UnloadingPending = () => {
                 )}
                 {loading ? "Fetching…" : "Refresh"}
               </button>
-
-              <button
-                onClick={() => setMailOpen(true)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
-              >
-                <Mail className="w-4 h-4" />
-                Mail Recipients
-              </button>
             </div>
           </div>
         </div>
@@ -423,11 +414,6 @@ const UnloadingPending = () => {
           </div>
         </div>
       </div>
-
-      <UnloadingPendingMailDialog
-        open={mailOpen}
-        onClose={() => setMailOpen(false)}
-      />
     </div>
   );
 };

@@ -286,3 +286,40 @@ export const getBrazingDashboard = tryCatch(async (req, res) => {
     data: { machines },
   });
 });
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  OPERATOR PHOTO   GET /dashboard/operator-photo/:userCode
+//  Streams Users.Photo (varbinary) as an image. Public like the other TV
+//  endpoints; the browser caches it so each photo is downloaded once.
+// ═════════════════════════════════════════════════════════════════════════════
+const detectImageType = (buf) => {
+  if (buf.length > 3 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e)
+    return "image/png";
+  if (buf.length > 2 && buf[0] === 0xff && buf[1] === 0xd8) return "image/jpeg";
+  if (buf.length > 2 && buf[0] === 0x47 && buf[1] === 0x49) return "image/gif";
+  return null;
+};
+
+export const getOperatorPhoto = tryCatch(async (req, res) => {
+  const { userCode } = req.params;
+  if (!/^\d{1,12}$/.test(userCode)) {
+    throw new AppError("Invalid user code.", 400);
+  }
+
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input("userCode", sql.VarChar(20), userCode)
+    .query("SELECT TOP (1) Photo FROM Users WHERE UserCode = @userCode");
+
+  const photo = result.recordset[0]?.Photo;
+  const type = Buffer.isBuffer(photo) ? detectImageType(photo) : null;
+  if (!type) throw new AppError("Photo not found.", 404);
+
+  res.set({
+    "Content-Type": type,
+    "Content-Length": photo.length,
+    "Cache-Control": "public, max-age=3600",
+  });
+  res.status(200).end(photo);
+});

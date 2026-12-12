@@ -392,11 +392,6 @@ const VacuumReport = () => {
     fetchDataWithDates(dates.start, dates.end);
   };
 
-  useEffect(() => {
-    handleQuickFilter("today");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // Load the lines that actually have vacuum test data (feeds the Line dropdown)
   useEffect(() => {
     let cancelled = false;
