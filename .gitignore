@@ -1,3 +1,43 @@
-# Local SQL Server backup/data files used for dev DB restores — tens of GB, never commit.
+# Local SQL Server backup/data files used for dev DB restores (tens of GB, never commit)
 DATABASE/
 docs
+non
+
+# Dependencies
+node_modules/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Build output
+dist/
+dist-ssr/
+
+# Uploaded files
+uploads/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# OCR language model (downloaded on first use)
+*.traineddata
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

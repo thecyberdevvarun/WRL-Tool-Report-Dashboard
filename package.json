@@ -1,0 +1,12 @@
+{
+  "name": "wrl-tool-report",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix Backend\" \"npm run dev --prefix Frontend\"",
+    "build": "npm install && npm install --prefix Backend && npm install --prefix Frontend && npm run build --prefix Frontend",
+    "start": "npm start --prefix Backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}

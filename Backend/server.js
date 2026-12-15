@@ -22,7 +22,7 @@ import { runMigrations } from "./config/migrations.js";
 import { runGarudaMigrations } from "./config/garuda-migrations.js";
 import { rebuildSmtpTransporter } from "./config/email.config.js";
 import { runMailManagementMigration } from "./config/mail-management-migration.js";
-// const _dirname = path.resolve();
+import { fileURLToPath } from "url";
 
 const app = express();
 
@@ -40,13 +40,16 @@ app.use(cookieParser());
 // Audit photos, template files and BOM/CRF documents are only served through the logged-in
 // /api/v1/audit-report routes — never from the public static folder.
 // Checked on the decoded, normalised path so "%49", "//" or "\" can't slip by.
-const PRIVATE_UPLOADS = /^\/(auditimages|audittemplates|audittemplatedocs)(\/|$)/i;
+const PRIVATE_UPLOADS =
+  /^\/(auditimages|audittemplates|audittemplatedocs)(\/|$)/i;
 app.use(
   "/uploads",
   (req, res, next) => {
     let p;
     try {
-      p = path.posix.normalize(decodeURIComponent(req.path).replace(/\\/g, "/"));
+      p = path.posix.normalize(
+        decodeURIComponent(req.path).replace(/\\/g, "/"),
+      );
     } catch {
       return res.sendStatus(400);
     }
@@ -106,11 +109,13 @@ app.use("/api/v1/", routes);
 app.use(globalErrorHandler);
 
 // <------------------------------------------------------------- Serve Frontend from Backend ------------------------------------------------------------->
-// app.use(express.static(path.join(_dirname, "Frontend", "dist")));
-// Wildcard route to serve index.html ONLY if path does not start with /api
-// app.get(/^\/(?!api\/).*/, (_, res) => {
-//   res.sendFile(path.join(_dirname, "Frontend", "dist", "index.html"));
-// });
+const backendDir = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.join(backendDir, "..", "Frontend", "dist");
+
+app.use(express.static(distDir));
+app.get(/^\/(?!api\/).*/, (_, res) => {
+  res.sendFile(path.join(distDir, "index.html"));
+});
 
 // <------------------------------------------------------------- Start server ------------------------------------------------------------->
 const PORT = process.env.PORT;
