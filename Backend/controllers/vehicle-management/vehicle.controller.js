@@ -1,0 +1,286 @@
+import sql from "mssql";
+import ExcelJS from "exceljs";
+import nodemailer from "nodemailer";
+import { dbConfig3 } from "../../config/db.config.js";
+import { tryCatch } from "../../utils/try-catch.js";
+import { AppError } from "../../utils/app-error.js";
+
+const NOW = "CAST(SWITCHOFFSET(SYSUTCDATETIME(), '+05:30') AS DATETIME)";
+
+// "Column:Label:type" (t=text, n=number, d=date, dt=date+time). Add a field here and in schema.sql.
+const parse = (list) =>
+  list.split("|").map((f) => {
+    const [key, label, type = "t"] = f.split(":");
+    return { key, label, type };
+  });
+const DOCS =
+  "LicenceNo:Licence No|PucDate:PUC Date / BS6|InsuranceDate:Insurance Date:d";
+const DRIVER = "DriverName:Driver Name|MobileNo:Mobile No";
+
+const REGISTERS = {
+  loading: {
+    table: "VehicleLoading",
+    title: "Loading",
+    fields: parse(
+      `VehicleNo:Vehicle No|TransportName:Transport Name|Destination:Destination|${DRIVER}|${DOCS}|LoadingStart:Loading Start:dt|LoadingEnd:Loading End:dt|EwayBillTime:E-way Bill Time:dt|Remarks:Remarks`,
+    ),
+  },
+  unloading: {
+    table: "VehicleUnloading",
+    title: "Unloading",
+    fields: parse(
+      `VehicleNo:Vehicle No|PartyName:Party Name|Material:Material|${DRIVER}|${DOCS}|Remarks:Remarks`,
+    ),
+  },
+  scrap: {
+    table: "VehicleScrap",
+    title: "Scrap",
+    fields: parse(
+      `VehicleNo:Vehicle No|OutwardNo:Outward No|PartyName:Party Name|${DRIVER}|${DOCS}|SlipNo:Weight Slip No|MaterialCode:Material Code|MaterialName:Material Name|TareWeight:Tare Weight (Kg):n|GrossWeight:Gross Weight (Kg):n|SecurityPerson:Security Person|StaffPerson:Staff Person|InvoiceNo:Invoice No|InvoiceDate:Invoice Date:d|InvoiceQty:Quantity In Invoice|Remarks:Remarks`,
+    ),
+  },
+};
+
+const getRegister = (type) => {
+  if (!Object.hasOwn(REGISTERS, type))
+    throw new AppError("Unknown register", 404);
+  return REGISTERS[type];
+};
+
+const withPool = async (work) => {
+  const pool = await new sql.ConnectionPool(dbConfig3).connect();
+  try {
+    return await work(pool);
+  } finally {
+    await pool.close();
+  }
+};
+
+// datetime-local has no zone: "Z" stores exactly the time the watchman typed
+const toValue = (v, type) => {
+  if (v === undefined || v === null || v === "") return null;
+  if (type === "n") return Number(v);
+  if (type === "d") return new Date(v);
+  if (type === "dt") return new Date(`${v.slice(0, 16)}Z`);
+  return String(v).trim();
+};
+const SQL_TYPE = {
+  t: sql.NVarChar(500),
+  n: sql.Decimal(12, 2),
+  d: sql.Date,
+  dt: sql.DateTime,
+};
+
+const bind = (request, fields, body) => {
+  fields.forEach((f) =>
+    request.input(f.key, SQL_TYPE[f.type], toValue(body[f.key], f.type)),
+  );
+  return request;
+};
+
+// That day's entries + vehicles that left that day + vehicles still inside
+const fetchRows = (pool, table, date) =>
+  pool
+    .request()
+    .input("date", sql.Date, date)
+    .query(
+      `
+    SELECT * FROM ${table}
+    WHERE CAST(InTime AS DATE) = @date OR CAST(OutTime AS DATE) = @date
+       OR (OutTime IS NULL AND CAST(InTime AS DATE) <= @date)
+    ORDER BY InTime, Id`,
+    )
+    .then((r) => r.recordset);
+
+export const getEntries = tryCatch(async (req, res) => {
+  const { table, fields } = getRegister(req.params.type);
+  if (!req.query.date) throw new AppError("date is required", 400);
+  const data = await withPool((pool) => fetchRows(pool, table, req.query.date));
+  res
+    .status(200)
+    .json({ success: true, message: "Entries fetched", fields, data });
+});
+
+export const saveEntry = tryCatch(async (req, res) => {
+  const { table, fields } = getRegister(req.params.type);
+  const { id } = req.params;
+  if (!req.body.VehicleNo?.trim())
+    throw new AppError("Vehicle No is required", 400);
+  const keys = fields.map((f) => f.key);
+  const stamps = table === "VehicleScrap" ? ["Tare", "Gross"] : [];
+
+  const result = await withPool((pool) => {
+    const request = bind(pool.request(), fields, req.body);
+    if (id) {
+      const set = [
+        ...keys.map((k) => `${k} = @${k}`),
+        ...stamps.map(
+          (s) =>
+            `${s}Time = CASE WHEN @${s}Weight IS NULL THEN NULL ELSE COALESCE(${s}Time, ${NOW}) END`,
+        ),
+      ];
+      return request
+        .input("id", sql.Int, id)
+        .query(`UPDATE ${table} SET ${set.join(", ")} WHERE Id = @id`);
+    }
+    request.input("InTime", sql.DateTime, toValue(req.body.InTime, "dt"));
+    const cols = ["InTime", ...keys, ...stamps.map((s) => `${s}Time`)];
+    const vals = [
+      `COALESCE(@InTime, ${NOW})`,
+      ...keys.map((k) => `@${k}`),
+      ...stamps.map((s) => `CASE WHEN @${s}Weight IS NOT NULL THEN ${NOW} END`),
+    ];
+    return request.query(`INSERT INTO ${table} (${cols}) VALUES (${vals})`);
+  });
+
+  if (!result.rowsAffected[0]) throw new AppError("Entry not found", 404);
+  res
+    .status(id ? 200 : 201)
+    .json({
+      success: true,
+      message: id ? "Entry updated" : "Vehicle entry saved",
+    });
+});
+
+// Marks every open line of that vehicle as out (one vehicle can carry many materials)
+export const vehicleOut = tryCatch(async (req, res) => {
+  const { table } = getRegister(req.params.type);
+  const result = await withPool((pool) =>
+    pool.request().input("id", sql.Int, req.params.id).query(`
+      UPDATE ${table} SET OutTime = ${NOW}
+      WHERE OutTime IS NULL AND VehicleNo = (SELECT VehicleNo FROM ${table} WHERE Id = @id)`),
+  );
+  if (!result.rowsAffected[0]) throw new AppError("Vehicle already out", 409);
+  res.status(200).json({ success: true, message: "Vehicle marked out" });
+});
+
+const buildReport = (date) =>
+  withPool(async (pool) => {
+    const book = new ExcelJS.Workbook();
+    for (const { table, title, fields } of Object.values(REGISTERS)) {
+      const sheet = book.addWorksheet(title);
+      const time = (key, header) => ({
+        key,
+        header,
+        width: 18,
+        style: { numFmt: "dd-mm-yyyy hh:mm" },
+      });
+      sheet.columns = [
+        time("InTime", "In Time"),
+        time("OutTime", "Out Time"),
+        ...fields.map((f) =>
+          f.type === "dt"
+            ? time(f.key, f.label)
+            : {
+                key: f.key,
+                header: f.label,
+                width: 18,
+                style: f.type === "d" ? { numFmt: "dd-mm-yyyy" } : {},
+              },
+        ),
+        ...(title === "Scrap"
+          ? [
+              time("TareTime", "Tare Time"),
+              time("GrossTime", "Gross Time"),
+              { key: "NetWeight", header: "Net Weight (Kg)", width: 16 },
+            ]
+          : []),
+      ];
+      sheet.getRow(1).font = { bold: true };
+      sheet.addRows(await fetchRows(pool, table, date));
+    }
+    return book.xlsx.writeBuffer();
+  });
+
+export const downloadReport = tryCatch(async (req, res) => {
+  if (!req.query.date) throw new AppError("date is required", 400);
+  const file = await buildReport(req.query.date);
+  res
+    .attachment(`Vehicle_Report_${req.query.date}.xlsx`)
+    .send(Buffer.from(file));
+});
+
+export const sendReport = tryCatch(async (req, res) => {
+  const { date } = req.body;
+  if (!date) throw new AppError("date is required", 400);
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, VEHICLE_REPORT_TO } =
+    process.env;
+  const mailer = nodemailer.createTransport({
+    host: SMTP_HOST,
+    port: Number(SMTP_PORT) || 587,
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+  });
+  await mailer.sendMail({
+    from: SMTP_USER,
+    to: VEHICLE_REPORT_TO,
+    subject: `Vehicle Report - ${date}`,
+    text: `Loading, Unloading and Scrap registers for ${date} are attached.`,
+    attachments: [
+      {
+        filename: `Vehicle_Report_${date}.xlsx`,
+        content: Buffer.from(await buildReport(date)),
+      },
+    ],
+  });
+  res.status(200).json({ success: true, message: "Report sent to management" });
+});
+
+const PARTY = {
+  loading: "TransportName",
+  unloading: "PartyName",
+  scrap: "PartyName",
+};
+
+// Dashboard + In/Out screen: counts for the day and every vehicle currently inside
+export const getOverview = tryCatch(async (req, res) => {
+  if (!req.query.date) throw new AppError("date is required", 400);
+  const data = await withPool(async (pool) => {
+    const result = { stats: {}, inside: [] };
+    for (const [type, { table }] of Object.entries(REGISTERS)) {
+      const counts = await pool.request().input("d", sql.Date, req.query.date)
+        .query(`SELECT
+        (SELECT COUNT(DISTINCT VehicleNo) FROM ${table} WHERE CAST(InTime AS DATE) = @d) AS inCount,
+        (SELECT COUNT(DISTINCT VehicleNo) FROM ${table} WHERE CAST(OutTime AS DATE) = @d) AS outCount`);
+      const open = await pool.request()
+        .query(`SELECT MIN(Id) AS Id, VehicleNo, MIN(InTime) AS InTime,
+        MAX(DriverName) AS DriverName, MAX(MobileNo) AS MobileNo, MAX(${PARTY[type]}) AS Party,
+        MAX(PucDate) AS PucDate, MAX(InsuranceDate) AS InsuranceDate
+        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo ORDER BY MIN(InTime)`);
+      result.stats[type] = {
+        ...counts.recordset[0],
+        inside: open.recordset.length,
+      };
+      result.inside.push(...open.recordset.map((r) => ({ ...r, type })));
+    }
+    return result;
+  });
+  res.status(200).json({ success: true, message: "Overview fetched", ...data });
+});
+
+export const getHistory = tryCatch(async (req, res) => {
+  const { table, fields } = getRegister(req.params.type);
+  const { from, to, search = "", page = 1 } = req.query;
+  if (!from || !to) throw new AppError("from and to dates are required", 400);
+  const offset = (Math.max(Number(page) || 1, 1) - 1) * 50;
+  const { recordset } = await withPool((pool) =>
+    pool
+      .request()
+      .input("from", sql.Date, from)
+      .input("to", sql.Date, to)
+      .input("q", sql.NVarChar(100), `%${search}%`)
+      .input("offset", sql.Int, offset)
+      .query(`SELECT *, COUNT(*) OVER() AS Total FROM ${table}
+        WHERE CAST(InTime AS DATE) BETWEEN @from AND @to
+          AND (VehicleNo LIKE @q OR DriverName LIKE @q OR ${PARTY[req.params.type]} LIKE @q)
+        ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
+  );
+  res
+    .status(200)
+    .json({
+      success: true,
+      message: "History fetched",
+      fields,
+      total: recordset[0]?.Total ?? 0,
+      data: recordset,
+    });
+});

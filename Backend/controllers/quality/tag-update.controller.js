@@ -113,13 +113,16 @@ export const newAssetTagUpdate = tryCatch(async (req, res) => {
   if (
     !assemblyNumber?.trim() ||
     !fgSerialNumber?.trim() ||
-    !newAssetNumber?.trim()
+    typeof newAssetNumber !== "string"
   ) {
     throw new AppError(
       "Missing required fields: assemblyNumber, fgSerialNumber, or newAssetNumber.",
       400,
     );
   }
+
+  // An empty string is an intentional request to clear the Asset Number.
+  const assetValue = newAssetNumber.trim();
 
   const pool = await new sql.ConnectionPool(dbConfig1).connect();
 
@@ -135,14 +138,21 @@ export const newAssetTagUpdate = tryCatch(async (req, res) => {
       `);
     const oldValue = oldValueResult.recordset[0]?.oldAsset || null;
 
-    // 2. Check for duplicate — case-insensitive
-    const checkResult = await pool
-      .request()
-      .input("newAssetNumber", sql.NVarChar(255), newAssetNumber.trim()).query(`
-        SELECT COUNT(*) AS cnt
-        FROM MaterialBarcode
-        WHERE VSerial = @newAssetNumber
-      `);
+    // 2. Check duplicates only when a non-empty value is supplied.
+    // Exclude the current record so saving its existing value is not treated as a duplicate.
+    const checkResult = assetValue
+      ? await pool
+          .request()
+          .input("newAssetNumber", sql.NVarChar(255), assetValue)
+          .input("assemblyNumber", sql.NVarChar(100), assemblyNumber.trim())
+          .input("fgSerialNumber", sql.NVarChar(100), fgSerialNumber.trim())
+          .query(`
+            SELECT COUNT(*) AS cnt
+            FROM MaterialBarcode
+            WHERE VSerial = @newAssetNumber
+              AND NOT (Alias = @assemblyNumber AND Serial = @fgSerialNumber)
+          `)
+      : { recordset: [{ cnt: 0 }] };
 
     if (checkResult.recordset[0].cnt > 0) {
       // BUG FIX: original used 'count' but mssql returns numeric; using alias 'cnt' for clarity.
@@ -150,7 +160,7 @@ export const newAssetTagUpdate = tryCatch(async (req, res) => {
         assemblyNumber,
         updateType: "asset",
         oldValue,
-        newValue: newAssetNumber,
+        newValue: assetValue,
         updatedBy,
         success: false,
         failReason: "Asset number already exists.",
@@ -165,7 +175,7 @@ export const newAssetTagUpdate = tryCatch(async (req, res) => {
       .request()
       .input("assemblyNumber", sql.NVarChar(100), assemblyNumber.trim())
       .input("fgSerialNumber", sql.NVarChar(100), fgSerialNumber.trim())
-      .input("newAssetNumber", sql.NVarChar(255), newAssetNumber.trim()).query(`
+      .input("newAssetNumber", sql.NVarChar(255), assetValue).query(`
         UPDATE MaterialBarcode
         SET VSerial = @newAssetNumber
         WHERE Alias = @assemblyNumber AND Serial = @fgSerialNumber
@@ -178,17 +188,15 @@ export const newAssetTagUpdate = tryCatch(async (req, res) => {
         assemblyNumber,
         updateType: "asset",
         oldValue,
-        newValue: newAssetNumber,
+        newValue: assetValue,
         updatedBy,
         success: false,
         failReason: "No matching record found to update.",
       });
-      return res
-        .status(404)
-        .json({
-          success: false,
-          message: "No matching record found to update.",
-        });
+      return res.status(404).json({
+        success: false,
+        message: "No matching record found to update.",
+      });
     }
 
     // 4. Log success
@@ -196,7 +204,7 @@ export const newAssetTagUpdate = tryCatch(async (req, res) => {
       assemblyNumber,
       updateType: "asset",
       oldValue,
-      newValue: newAssetNumber,
+      newValue: assetValue,
       updatedBy,
       success: true,
     });
@@ -217,13 +225,16 @@ export const newCustomerQrUpdate = tryCatch(async (req, res) => {
   if (
     !assemblyNumber?.trim() ||
     !fgSerialNumber?.trim() ||
-    !newCustomerQr?.trim()
+    typeof newCustomerQr !== "string"
   ) {
     throw new AppError(
       "Missing required fields: assemblyNumber, fgSerialNumber, or newCustomerQr.",
       400,
     );
   }
+
+  // An empty string is an intentional request to clear the Customer QR.
+  const qrValue = newCustomerQr.trim();
 
   const pool = await new sql.ConnectionPool(dbConfig1).connect();
 
@@ -239,21 +250,28 @@ export const newCustomerQrUpdate = tryCatch(async (req, res) => {
       `);
     const oldValue = oldValueResult.recordset[0]?.oldQr || null;
 
-    // 2. Check for duplicate
-    const checkResult = await pool
-      .request()
-      .input("newCustomerQr", sql.NVarChar(255), newCustomerQr.trim()).query(`
-        SELECT COUNT(*) AS cnt
-        FROM MaterialBarcode
-        WHERE Serial2 = @newCustomerQr
-      `);
+    // 2. Check duplicates only when a non-empty value is supplied.
+    // Exclude the current record so saving its existing value is not treated as a duplicate.
+    const checkResult = qrValue
+      ? await pool
+          .request()
+          .input("newCustomerQr", sql.NVarChar(255), qrValue)
+          .input("assemblyNumber", sql.NVarChar(100), assemblyNumber.trim())
+          .input("fgSerialNumber", sql.NVarChar(100), fgSerialNumber.trim())
+          .query(`
+            SELECT COUNT(*) AS cnt
+            FROM MaterialBarcode
+            WHERE Serial2 = @newCustomerQr
+              AND NOT (Alias = @assemblyNumber AND Serial = @fgSerialNumber)
+          `)
+      : { recordset: [{ cnt: 0 }] };
 
     if (checkResult.recordset[0].cnt > 0) {
       await insertLog(pool, {
         assemblyNumber,
         updateType: "customerqr",
         oldValue,
-        newValue: newCustomerQr,
+        newValue: qrValue,
         updatedBy,
         success: false,
         failReason: "Customer QR already exists.",
@@ -268,7 +286,7 @@ export const newCustomerQrUpdate = tryCatch(async (req, res) => {
       .request()
       .input("assemblyNumber", sql.NVarChar(100), assemblyNumber.trim())
       .input("fgSerialNumber", sql.NVarChar(100), fgSerialNumber.trim())
-      .input("newCustomerQr", sql.NVarChar(255), newCustomerQr.trim()).query(`
+      .input("newCustomerQr", sql.NVarChar(255), qrValue).query(`
         UPDATE MaterialBarcode
         SET Serial2 = @newCustomerQr
         WHERE Alias = @assemblyNumber AND Serial = @fgSerialNumber
@@ -280,17 +298,15 @@ export const newCustomerQrUpdate = tryCatch(async (req, res) => {
         assemblyNumber,
         updateType: "customerqr",
         oldValue,
-        newValue: newCustomerQr,
+        newValue: qrValue,
         updatedBy,
         success: false,
         failReason: "No matching record found to update.",
       });
-      return res
-        .status(404)
-        .json({
-          success: false,
-          message: "No matching record found to update.",
-        });
+      return res.status(404).json({
+        success: false,
+        message: "No matching record found to update.",
+      });
     }
 
     // 4. Log success
@@ -298,7 +314,7 @@ export const newCustomerQrUpdate = tryCatch(async (req, res) => {
       assemblyNumber,
       updateType: "customerqr",
       oldValue,
-      newValue: newCustomerQr,
+      newValue: qrValue,
       updatedBy,
       success: true,
     });

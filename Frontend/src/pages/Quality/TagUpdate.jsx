@@ -139,7 +139,7 @@ const Spinner = ({ cls = "w-4 h-4" }) => (
 
 const KpiCard = ({ icon: Icon, label, value, borderColor, sub, trend }) => (
   <div
-    className="bg-white border rounded-xl px-4 py-3 flex items-center gap-3 shadow-sm flex-1 min-w-[140px]"
+    className="bg-white border rounded-xl px-4 py-3 flex items-center gap-3 shadow-sm flex-1 min-w-35"
     style={{ borderTopWidth: 3, borderTopColor: borderColor }}
   >
     <div
@@ -230,7 +230,7 @@ const DetailCard = ({
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="px-4 py-3 bg-gradient-to-r from-blue-50 to-slate-50 border-b border-slate-200 flex items-center gap-2">
+      <div className="px-4 py-3 bg-linear-to-r from-blue-50 to-slate-50 border-b border-slate-200 flex items-center gap-2">
         <Shield className="w-3.5 h-3.5 text-blue-500" />
         <span className="text-[11px] font-semibold text-blue-600 uppercase tracking-widest">
           Asset Details
@@ -248,7 +248,7 @@ const DetailCard = ({
               <Icon className="w-3 h-3 text-slate-400" /> {label}
             </span>
             <span
-              className="text-xs font-bold font-mono px-2.5 py-0.5 rounded-md max-w-[170px] truncate"
+              className="text-xs font-bold font-mono px-2.5 py-0.5 rounded-md max-w-42.5 truncate"
               style={{
                 color: loading ? "#94a3b8" : value ? color : "#94a3b8",
                 backgroundColor: loading
@@ -491,6 +491,72 @@ const TagUpdate = () => {
     } catch (err) {
       toast.error(
         err.response?.data?.message || "Failed to update Customer QR.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleClearAsset = async () => {
+    if (!validateBeforeUpdate()) return;
+    if (!assetNumber) return toast.error("Asset Number is already empty.");
+
+    if (!window.confirm("Are you sure you want to clear this Asset Number?")) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const res = await axios.put(`${baseURL}quality/new-asset-tag`, {
+        assemblyNumber: assemblyNumber.trim(),
+        fgSerialNumber: fgSerialNumber.trim(),
+        newAssetNumber: "",
+      });
+
+      if (res.data.success) {
+        toast.success("Asset Number cleared successfully.");
+        setAssetNumber("");
+        setNewAssetNumber("");
+        fetchLogs();
+      } else {
+        toast.error(res.data.message || "Failed to clear Asset Number.");
+      }
+    } catch (err) {
+      toast.error(
+        err.response?.data?.message || "Failed to clear Asset Number.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleClearCustomerQr = async () => {
+    if (!validateBeforeUpdate()) return;
+    if (!serial2) return toast.error("Customer QR is already empty.");
+
+    if (!window.confirm("Are you sure you want to clear this Customer QR?")) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+      const res = await axios.put(`${baseURL}quality/new-customer-qr`, {
+        assemblyNumber: assemblyNumber.trim(),
+        fgSerialNumber: fgSerialNumber.trim(),
+        newCustomerQr: "",
+      });
+
+      if (res.data.success) {
+        toast.success("Customer QR cleared successfully.");
+        setSerial2("");
+        setNewCustomerQr("");
+        fetchLogs();
+      } else {
+        toast.error(res.data.message || "Failed to clear Customer QR.");
+      }
+    } catch (err) {
+      toast.error(
+        err.response?.data?.message || "Failed to clear Customer QR.",
       );
     } finally {
       setLoading(false);
@@ -808,7 +874,10 @@ const TagUpdate = () => {
                     {selectedToUpdate.value === "newassetnumber"
                       ? "New Asset Number"
                       : "New Customer QR"}
-                    <span className="text-rose-500"> *</span>
+                    <span className="text-slate-400 font-normal">
+                      {" "}
+                      (leave blank only when using Clear)
+                    </span>
                   </label>
                   <div className="flex gap-2">
                     <div className="relative flex-1">
@@ -864,6 +933,19 @@ const TagUpdate = () => {
                       )}
                       {loading ? "Updating..." : "Update"}
                     </button>
+                    <button
+                      type="button"
+                      onClick={
+                        selectedToUpdate.value === "newassetnumber"
+                          ? handleClearAsset
+                          : handleClearCustomerQr
+                      }
+                      disabled={loading || !fetched}
+                      className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs font-semibold border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-all whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Clear
+                    </button>
                   </div>
                   <p className="mt-1.5 text-[10px] text-slate-400 flex items-center gap-1">
                     <Zap className="w-2.5 h-2.5 text-amber-400" /> Press Enter
@@ -884,7 +966,7 @@ const TagUpdate = () => {
               />
 
               {fetched && (
-                <div className="bg-gradient-to-r from-blue-50 to-emerald-50 rounded-xl border border-emerald-200 p-3.5 flex items-center gap-3">
+                <div className="bg-linear-to-r from-blue-50 to-emerald-50 rounded-xl border border-emerald-200 p-3.5 flex items-center gap-3">
                   <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
                   <div>
                     <p className="text-xs font-bold text-emerald-800">
@@ -942,7 +1024,7 @@ const TagUpdate = () => {
 
         {/* ══════════════════════ LOG TAB ══════════════════════ */}
         {activeTab === "log" && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col flex-1 min-h-[400px]">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col flex-1 min-h-100">
             {/* Log Header */}
             <div className="px-4 py-3 border-b border-slate-100 shrink-0">
               <div className="flex items-center justify-between flex-wrap gap-3">
@@ -1077,10 +1159,10 @@ const TagUpdate = () => {
                         <td className="px-3 py-2.5 border-b border-slate-100">
                           <TypeBadge type={log.updateType} />
                         </td>
-                        <td className="px-3 py-2.5 border-b border-slate-100 font-mono text-slate-400 max-w-[140px] truncate">
+                        <td className="px-3 py-2.5 border-b border-slate-100 font-mono text-slate-400 max-w-35 truncate">
                           {log.oldValue || "—"}
                         </td>
-                        <td className="px-3 py-2.5 border-b border-slate-100 font-mono font-bold text-emerald-600 max-w-[140px] truncate">
+                        <td className="px-3 py-2.5 border-b border-slate-100 font-mono font-bold text-emerald-600 max-w-35 truncate">
                           {log.newValue || "—"}
                         </td>
                         <td className="px-3 py-2.5 border-b border-slate-100">
@@ -1196,7 +1278,7 @@ const TagUpdate = () => {
                   title="Daily Update Trend"
                   subtitle="Success vs Failed over last 12 days"
                 />
-                <div className="p-4 h-[280px]">
+                <div className="p-4 h-70">
                   {dailyData.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-slate-400 text-xs">
                       No data yet
@@ -1409,7 +1491,7 @@ const TagUpdate = () => {
                   title="Asset vs QR per Day"
                   subtitle="Grouped daily breakdown by update type"
                 />
-                <div className="p-4 h-[280px]">
+                <div className="p-4 h-70">
                   {dailyData.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-slate-400 text-xs">
                       No data yet
@@ -1463,7 +1545,7 @@ const TagUpdate = () => {
                   title="Recent Activity"
                   subtitle={`Last ${Math.min(logs.length, 10)} operations`}
                 />
-                <div className="flex-1 overflow-auto max-h-[320px]">
+                <div className="flex-1 overflow-auto max-h-80">
                   {logLoading ? (
                     <div className="flex items-center justify-center py-12 gap-3">
                       <Spinner cls="w-4 h-4 text-blue-600" />
@@ -1514,12 +1596,12 @@ const TagUpdate = () => {
                           {log.newValue && (
                             <div className="flex items-center gap-1 mt-1">
                               <ArrowRight className="w-2.5 h-2.5 text-slate-400" />
-                              <span className="text-[11px] text-emerald-600 font-mono font-semibold truncate max-w-[200px]" />
+                              <span className="text-[11px] text-emerald-600 font-mono font-semibold truncate max-w-50" />
 
                               {log.newValue && (
                                 <div className="flex items-center gap-1 mt-1">
                                   <ArrowRight className="w-2.5 h-2.5 text-slate-400" />
-                                  <span className="text-[11px] text-emerald-600 font-mono font-semibold truncate max-w-[200px]">
+                                  <span className="text-[11px] text-emerald-600 font-mono font-semibold truncate max-w-50">
                                     {log.newValue}
                                   </span>
                                 </div>

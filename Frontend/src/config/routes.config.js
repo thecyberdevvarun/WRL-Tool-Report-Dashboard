@@ -7,6 +7,7 @@ import {
   Truck,
   CalendarRange,
   UserCheck,
+  Container,
   SlidersHorizontal,
   ClipboardCheck,
   Gauge,
@@ -15,7 +16,6 @@ import {
   Mail,
   Droplets,
 } from "lucide-react";
-
 // Lazy loaded components
 
 // ---------> Display Module
@@ -172,15 +172,29 @@ const VisionCameraReport = lazy(
   () => import("../pages/VisionCamera/VisionReport"),
 );
 
-const Dashboard = lazy(() => import("../pages/Visitor/Dashboard"));
-const GeneratePass = lazy(() => import("../pages/Visitor/GeneratePass"));
-const VisitorPassDisplay = lazy(
-  () => import("../pages/Visitor/VisitorPassDisplay"),
+// ---------> Visitor Management Module
+const VisitorDashboard = lazy(
+  () => import("../pages/VisitorManagement/VisitorDashboard"),
 );
-const InOut = lazy(() => import("../pages/Visitor/InOut"));
-const Reports = lazy(() => import("../pages/Visitor/Reports"));
-const History = lazy(() => import("../pages/Visitor/History"));
-const ManageEmployee = lazy(() => import("../pages/Visitor/ManageEmployee"));
+const GeneratePass = lazy(
+  () => import("../pages/VisitorManagement/GeneratePass"),
+);
+const VisitorPassDisplay = lazy(
+  () => import("../pages/VisitorManagement/VisitorPassDisplay"),
+);
+const InOut = lazy(() => import("../pages/VisitorManagement/InOut"));
+const Reports = lazy(() => import("../pages/VisitorManagement/Reports"));
+const History = lazy(() => import("../pages/VisitorManagement/History"));
+const ManageEmployee = lazy(
+  () => import("../pages/VisitorManagement/ManageEmployee"),
+);
+// ---------> Vehicle Management Module
+import VehicleDashboard from "../pages/VehicleManagement/VehicleDashboard";
+import VehicleRegister from "../pages/VehicleManagement/VehicleRegister";
+import VehicleInOut from "../pages/VehicleManagement/VehicleInOut";
+import VehicleHistory from "../pages/VehicleManagement/VehicleHistory";
+
+// ---------> Employee Management Module
 const Gatepassrequest = lazy(
   () => import("../pages/EmployeeManagement/Gatepassrequest"),
 );
@@ -822,7 +836,7 @@ export const ROUTE_CONFIG = [
       {
         path: "/visitor/dashboard",
         label: "Dashboard",
-        component: Dashboard,
+        component: VisitorDashboard,
       },
       {
         path: "/visitor/generate-pass",
@@ -854,6 +868,36 @@ export const ROUTE_CONFIG = [
       {
         path: "/visitor-pass-display/:passId",
         component: VisitorPassDisplay,
+      },
+    ],
+  },
+
+  // ── Vehicle Management ──────────────────────────────────────────────────────────────
+  {
+    key: "vehicle",
+    icon: Container,
+    label: "Vehicle Management",
+    basePath: "/vehicle",
+    items: [
+      {
+        path: "/vehicle/dashboard",
+        label: "Dashboard",
+        component: VehicleDashboard,
+      },
+      {
+        path: "/vehicle/entry",
+        label: "Vehicle Entry",
+        component: VehicleRegister,
+      },
+      {
+        path: "/vehicle/in-out",
+        label: "In / Out",
+        component: VehicleInOut,
+      },
+      {
+        path: "/vehicle/history",
+        label: "History",
+        component: VehicleHistory,
       },
     ],
   },

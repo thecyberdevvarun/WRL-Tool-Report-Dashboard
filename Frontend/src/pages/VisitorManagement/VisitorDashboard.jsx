@@ -13,8 +13,8 @@ import {
 } from "chart.js";
 import axios from "axios";
 import toast from "react-hot-toast";
-import { baseURL } from "../../assets/assets";
-import SelectField from "../../components/ui/SelectField";
+import { baseURL } from "../../assets/assets.js";
+import SelectField from "../../components/ui/SelectField.jsx";
 import { formatISODateString } from "../../utils/dateUtils.js";
 
 // Register Chart.js components
@@ -69,7 +69,7 @@ const DashboardCard = ({ icon: Icon, title, value, color }) => (
   </div>
 );
 
-const Dashboard = () => {
+const VisitorDashboard = () => {
   const [dashboardData, setDashboardData] = useState({
     totalVisitors: 0,
     activeVisitors: 0,
@@ -437,4 +437,4 @@ const Dashboard = () => {
   );
 };
 
-export default Dashboard;
+export default VisitorDashboard;

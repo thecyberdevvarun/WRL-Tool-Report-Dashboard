@@ -3,6 +3,7 @@ import authRoutes from "./auth.route.js";
 import permissionRoutes from "./permission.route.js";
 import commonRoutes from "./common.route.js";
 import visitorRoutes from "./visitor.route.js";
+import vehicleRoutes from "./vehicle.routes.js";
 import qualityRoutes from "./quality.route.js";
 import estReportRoutes from "./est-report.route.js";
 import gasChargingReportRoutes from "./gas-charging-report.route.js";
@@ -47,6 +48,7 @@ routers.use("/vision-report", visionReportRoute);
 routers.use("/dispatch", dispatchRoute);
 routers.use("/visitor", visitorRoutes);
 routers.use("/gatepass", gatepassRoute);
+routers.use("/vehicle", vehicleRoutes);
 routers.use("/manpower", attendanceRoute);
 routers.use("/compliance", complianceRoute);
 routers.use("/audit-report", auditReport);
@@ -60,7 +62,7 @@ routers.use("/energy-meters", energyMeterRoute);
 routers.use("/permission", permissionRoutes);
 routers.use("/settings", settingsRoute);
 
-// Mail Management 
+// Mail Management
 routers.use("/mail-management", mailManagementRoute);
 
 export default routers;
