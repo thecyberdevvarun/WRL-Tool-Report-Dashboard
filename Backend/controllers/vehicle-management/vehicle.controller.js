@@ -100,13 +100,15 @@ export const getEntries = tryCatch(async (req, res) => {
   const data = await withPool((pool) =>
     fetchRows(pool, table, req.query.date, true),
   );
-  res.status(200).json({
-    success: true,
-    message: "Entries fetched",
-    fields,
-    autoSr: !!autoSr,
-    data,
-  });
+  res
+    .status(200)
+    .json({
+      success: true,
+      message: "Entries fetched",
+      fields,
+      autoSr: !!autoSr,
+      data,
+    });
 });
 
 export const saveEntry = tryCatch(async (req, res) => {
@@ -144,13 +146,17 @@ export const saveEntry = tryCatch(async (req, res) => {
       vals.push(`(SELECT COALESCE(MAX(SrNo), 0) + 1 FROM ${table} WITH (UPDLOCK, HOLDLOCK)
         WHERE CAST(InTime AS DATE) = CAST(COALESCE(@InTime, ${NOW}) AS DATE))`);
     }
-    return request.query(`INSERT INTO ${table} (${cols}) VALUES (${vals})`);
+    return request.query(
+      `INSERT INTO ${table} (${cols}) OUTPUT inserted.Id, inserted.InTime VALUES (${vals})`,
+    );
   });
 
   if (!result.rowsAffected[0]) throw new AppError("Entry not found", 404);
+  const added = result.recordset?.[0];
   res.status(id ? 200 : 201).json({
     success: true,
     message: id ? "Entry updated" : "Vehicle entry saved",
+    data: added ? { id: added.Id, inTime: added.InTime } : null,
   });
 });
 
@@ -262,12 +268,55 @@ export const getHistory = tryCatch(async (req, res) => {
           AND (VehicleNo LIKE @q OR DriverName LIKE @q OR CAST(SrNo AS NVARCHAR(20)) LIKE @q OR ${PARTY[req.params.type]} LIKE @q)
         ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
   );
-  res.status(200).json({
-    success: true,
-    message: "History fetched",
-    fields,
-    autoSr: !!autoSr,
-    total: recordset[0]?.Total ?? 0,
-    data: recordset,
+  res
+    .status(200)
+    .json({
+      success: true,
+      message: "History fetched",
+      fields,
+      autoSr: !!autoSr,
+      total: recordset[0]?.Total ?? 0,
+      data: recordset,
+    });
+});
+
+// Dashboard totals for a date range: daily trend, arrivals by hour, top parties
+export const getDashboard = tryCatch(async (req, res) => {
+  const { from, to } = req.query;
+  if (!from || !to) throw new AppError("from and to dates are required", 400);
+  const data = await withPool(async (pool) => {
+    const result = {};
+    for (const [type, { table }] of Object.entries(REGISTERS)) {
+      const q = (text) =>
+        pool
+          .request()
+          .input("from", sql.Date, from)
+          .input("to", sql.Date, to)
+          .query(text)
+          .then((r) => r.recordset);
+      const range = "CAST(InTime AS DATE) BETWEEN @from AND @to";
+      const extra =
+        type === "scrap"
+          ? ", SUM(NetWeight) AS NetWeight"
+          : type === "loading"
+            ? `, SUM(CASE WHEN LoadingEnd > LoadingStart THEN DATEDIFF(MINUTE, LoadingStart, LoadingEnd) END) AS LoadMin,
+          SUM(CASE WHEN LoadingEnd > LoadingStart THEN 1 ELSE 0 END) AS LoadCount`
+            : "";
+      result[type] = {
+        daily:
+          await q(`SELECT CAST(InTime AS DATE) AS Dt, COUNT(*) AS Entries, COUNT(DISTINCT VehicleNo) AS VehiclesIn,
+          COUNT(DISTINCT CASE WHEN OutTime IS NOT NULL THEN VehicleNo END) AS VehiclesOut, COUNT(OutTime) AS Completed,
+          SUM(CASE WHEN OutTime IS NOT NULL THEN DATEDIFF(MINUTE, InTime, OutTime) END) AS Minutes${extra}
+          FROM ${table} WHERE ${range} GROUP BY CAST(InTime AS DATE) ORDER BY Dt`),
+        hourly:
+          await q(`SELECT DATEPART(HOUR, InTime) AS Hr, COUNT(*) AS N FROM ${table}
+          WHERE ${range} GROUP BY DATEPART(HOUR, InTime)`),
+        parties:
+          await q(`SELECT TOP 5 ${PARTY[type]} AS Name, COUNT(*) AS N FROM ${table}
+          WHERE ${range} AND ${PARTY[type]} <> '' GROUP BY ${PARTY[type]} ORDER BY COUNT(*) DESC`),
+      };
+    }
+    return result;
   });
+  res.status(200).json({ success: true, message: "Dashboard fetched", data });
 });

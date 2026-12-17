@@ -6,6 +6,7 @@ const router = Router();
 
 router.get("/report", vehicle.downloadReport);
 router.get("/overview", vehicle.getOverview);
+router.get("/dashboard", vehicle.getDashboard);
 router.get("/history/:type", vehicle.getHistory);
 router.get("/:type", vehicle.getEntries);
 router.post("/:type", vehicle.saveEntry);
