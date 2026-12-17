@@ -1,6 +1,5 @@
 import sql from "mssql";
 import ExcelJS from "exceljs";
-import nodemailer from "nodemailer";
 import { dbConfig3 } from "../../config/db.config.js";
 import { tryCatch } from "../../utils/try-catch.js";
 import { AppError } from "../../utils/app-error.js";
@@ -21,6 +20,7 @@ const REGISTERS = {
   loading: {
     table: "VehicleLoading",
     title: "Loading",
+    autoSr: true,
     fields: parse(
       `VehicleNo:Vehicle No|TransportName:Transport Name|Destination:Destination|${DRIVER}|${DOCS}|LoadingStart:Loading Start:dt|LoadingEnd:Loading End:dt|EwayBillTime:E-way Bill Time:dt|Remarks:Remarks`,
     ),
@@ -28,6 +28,7 @@ const REGISTERS = {
   unloading: {
     table: "VehicleUnloading",
     title: "Unloading",
+    autoSr: true,
     fields: parse(
       `VehicleNo:Vehicle No|PartyName:Party Name|Material:Material|${DRIVER}|${DOCS}|Remarks:Remarks`,
     ),
@@ -35,6 +36,7 @@ const REGISTERS = {
   scrap: {
     table: "VehicleScrap",
     title: "Scrap",
+    autoSr: true,
     fields: parse(
       `VehicleNo:Vehicle No|OutwardNo:Outward No|PartyName:Party Name|${DRIVER}|${DOCS}|SlipNo:Weight Slip No|MaterialCode:Material Code|MaterialName:Material Name|TareWeight:Tare Weight (Kg):n|GrossWeight:Gross Weight (Kg):n|SecurityPerson:Security Person|StaffPerson:Staff Person|InvoiceNo:Invoice No|InvoiceDate:Invoice Date:d|InvoiceQty:Quantity In Invoice|Remarks:Remarks`,
     ),
@@ -79,7 +81,7 @@ const bind = (request, fields, body) => {
 };
 
 // That day's entries + vehicles that left that day + vehicles still inside
-const fetchRows = (pool, table, date) =>
+const fetchRows = (pool, table, date, newestFirst = false) =>
   pool
     .request()
     .input("date", sql.Date, date)
@@ -88,21 +90,27 @@ const fetchRows = (pool, table, date) =>
     SELECT * FROM ${table}
     WHERE CAST(InTime AS DATE) = @date OR CAST(OutTime AS DATE) = @date
        OR (OutTime IS NULL AND CAST(InTime AS DATE) <= @date)
-    ORDER BY InTime, Id`,
+    ORDER BY InTime ${newestFirst ? "DESC" : "ASC"}, Id ${newestFirst ? "DESC" : "ASC"}`,
     )
     .then((r) => r.recordset);
 
 export const getEntries = tryCatch(async (req, res) => {
-  const { table, fields } = getRegister(req.params.type);
+  const { table, fields, autoSr } = getRegister(req.params.type);
   if (!req.query.date) throw new AppError("date is required", 400);
-  const data = await withPool((pool) => fetchRows(pool, table, req.query.date));
-  res
-    .status(200)
-    .json({ success: true, message: "Entries fetched", fields, data });
+  const data = await withPool((pool) =>
+    fetchRows(pool, table, req.query.date, true),
+  );
+  res.status(200).json({
+    success: true,
+    message: "Entries fetched",
+    fields,
+    autoSr: !!autoSr,
+    data,
+  });
 });
 
 export const saveEntry = tryCatch(async (req, res) => {
-  const { table, fields } = getRegister(req.params.type);
+  const { table, fields, autoSr } = getRegister(req.params.type);
   const { id } = req.params;
   if (!req.body.VehicleNo?.trim())
     throw new AppError("Vehicle No is required", 400);
@@ -130,16 +138,20 @@ export const saveEntry = tryCatch(async (req, res) => {
       ...keys.map((k) => `@${k}`),
       ...stamps.map((s) => `CASE WHEN @${s}Weight IS NOT NULL THEN ${NOW} END`),
     ];
+    if (autoSr) {
+      // Sr No restarts every day: next number for the entry date
+      cols.push("SrNo");
+      vals.push(`(SELECT COALESCE(MAX(SrNo), 0) + 1 FROM ${table} WITH (UPDLOCK, HOLDLOCK)
+        WHERE CAST(InTime AS DATE) = CAST(COALESCE(@InTime, ${NOW}) AS DATE))`);
+    }
     return request.query(`INSERT INTO ${table} (${cols}) VALUES (${vals})`);
   });
 
   if (!result.rowsAffected[0]) throw new AppError("Entry not found", 404);
-  res
-    .status(id ? 200 : 201)
-    .json({
-      success: true,
-      message: id ? "Entry updated" : "Vehicle entry saved",
-    });
+  res.status(id ? 200 : 201).json({
+    success: true,
+    message: id ? "Entry updated" : "Vehicle entry saved",
+  });
 });
 
 // Marks every open line of that vehicle as out (one vehicle can carry many materials)
@@ -157,7 +169,7 @@ export const vehicleOut = tryCatch(async (req, res) => {
 const buildReport = (date) =>
   withPool(async (pool) => {
     const book = new ExcelJS.Workbook();
-    for (const { table, title, fields } of Object.values(REGISTERS)) {
+    for (const { table, title, fields, autoSr } of Object.values(REGISTERS)) {
       const sheet = book.addWorksheet(title);
       const time = (key, header) => ({
         key,
@@ -166,6 +178,7 @@ const buildReport = (date) =>
         style: { numFmt: "dd-mm-yyyy hh:mm" },
       });
       sheet.columns = [
+        ...(autoSr ? [{ key: "SrNo", header: "Sr No", width: 8 }] : []),
         time("InTime", "In Time"),
         time("OutTime", "Out Time"),
         ...fields.map((f) =>
@@ -200,31 +213,6 @@ export const downloadReport = tryCatch(async (req, res) => {
     .send(Buffer.from(file));
 });
 
-export const sendReport = tryCatch(async (req, res) => {
-  const { date } = req.body;
-  if (!date) throw new AppError("date is required", 400);
-  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, VEHICLE_REPORT_TO } =
-    process.env;
-  const mailer = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port: Number(SMTP_PORT) || 587,
-    auth: { user: SMTP_USER, pass: SMTP_PASS },
-  });
-  await mailer.sendMail({
-    from: SMTP_USER,
-    to: VEHICLE_REPORT_TO,
-    subject: `Vehicle Report - ${date}`,
-    text: `Loading, Unloading and Scrap registers for ${date} are attached.`,
-    attachments: [
-      {
-        filename: `Vehicle_Report_${date}.xlsx`,
-        content: Buffer.from(await buildReport(date)),
-      },
-    ],
-  });
-  res.status(200).json({ success: true, message: "Report sent to management" });
-});
-
 const PARTY = {
   loading: "TransportName",
   unloading: "PartyName",
@@ -245,7 +233,7 @@ export const getOverview = tryCatch(async (req, res) => {
         .query(`SELECT MIN(Id) AS Id, VehicleNo, MIN(InTime) AS InTime,
         MAX(DriverName) AS DriverName, MAX(MobileNo) AS MobileNo, MAX(${PARTY[type]}) AS Party,
         MAX(PucDate) AS PucDate, MAX(InsuranceDate) AS InsuranceDate
-        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo ORDER BY MIN(InTime)`);
+        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo ORDER BY MIN(InTime) DESC, MIN(Id) DESC`);
       result.stats[type] = {
         ...counts.recordset[0],
         inside: open.recordset.length,
@@ -258,7 +246,7 @@ export const getOverview = tryCatch(async (req, res) => {
 });
 
 export const getHistory = tryCatch(async (req, res) => {
-  const { table, fields } = getRegister(req.params.type);
+  const { table, fields, autoSr } = getRegister(req.params.type);
   const { from, to, search = "", page = 1 } = req.query;
   if (!from || !to) throw new AppError("from and to dates are required", 400);
   const offset = (Math.max(Number(page) || 1, 1) - 1) * 50;
@@ -271,16 +259,15 @@ export const getHistory = tryCatch(async (req, res) => {
       .input("offset", sql.Int, offset)
       .query(`SELECT *, COUNT(*) OVER() AS Total FROM ${table}
         WHERE CAST(InTime AS DATE) BETWEEN @from AND @to
-          AND (VehicleNo LIKE @q OR DriverName LIKE @q OR ${PARTY[req.params.type]} LIKE @q)
+          AND (VehicleNo LIKE @q OR DriverName LIKE @q OR CAST(SrNo AS NVARCHAR(20)) LIKE @q OR ${PARTY[req.params.type]} LIKE @q)
         ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
   );
-  res
-    .status(200)
-    .json({
-      success: true,
-      message: "History fetched",
-      fields,
-      total: recordset[0]?.Total ?? 0,
-      data: recordset,
-    });
+  res.status(200).json({
+    success: true,
+    message: "History fetched",
+    fields,
+    autoSr: !!autoSr,
+    total: recordset[0]?.Total ?? 0,
+    data: recordset,
+  });
 });
