@@ -41,7 +41,7 @@ const ConsolidatedReport = lazy(
   () =>
     import("../pages/Production/Reports/ConsolidatedReport/ConsolidatedReport"),
 );
-const NFCReport = lazy(() => import("../pages/Production/Reports/NFCReport"));
+const NFCReport = lazy(() => import("../pages/Production/Reports/FreezerNFCReport"));
 const SerialTrackingReport = lazy(
   () => import("../pages/Production/Reports/SerialTrackingReport"),
 );

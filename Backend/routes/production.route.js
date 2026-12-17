@@ -76,6 +76,7 @@ import {
   getHoldDetails,
   getUnitSummary,
 } from "../controllers/production/reports/consolidated-report.controller.js";
+import { getFreezerNfcReport } from "../controllers/production/reports/freezer-nfc-report.controller.js";
 import {
   nfcReportExportData,
   getNfcReoprts,
@@ -326,6 +327,7 @@ router.get("/unit-summary", authenticate, getUnitSummary);
 // -----------------> NFC Report
 router.get("/nfc-details", authenticate, getNfcReoprts);
 router.get("/export-nfc-report", authenticate, nfcReportExportData);
+router.get("/freezer-nfc-report", authenticate, getFreezerNfcReport);
 
 // -----------------> Serial Tracking Report
 router.get("/serial-tracking", authenticate, getSerialTrackingReport);

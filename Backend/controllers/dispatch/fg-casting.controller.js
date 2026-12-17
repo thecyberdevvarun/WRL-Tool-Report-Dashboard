@@ -61,18 +61,34 @@ export const getDispatchMasterBySession = tryCatch(async (req, res) => {
             LEN(mb.Serial2)
         ) AS CustomerQR,
 
+        -- Second MAC = the other card scanned with this one (inner/outer NFC)
+        mb.Mac2          AS NFCID2,
+
         mb.CreatedOn
     FROM DispatchMaster AS DM
     INNER JOIN OPENQUERY(
         WRL_SERVER,
         ''
         SELECT
-            Serial,
-            VSerial,
-            Serial2,
-            CreatedOn
-        FROM Garuda_WRL_LIVE.dbo.MaterialBarcode
-        WHERE Serial IN (' + @FG_IN_LIST_ESCAPED + ')
+            b.Serial,
+            b.VSerial,
+            b.Serial2,
+            b.CreatedOn,
+            m2.Mac2
+        FROM Garuda_WRL_LIVE.dbo.MaterialBarcode b
+        CROSS APPLY (
+            SELECT LEFT(b.Serial2, CHARINDEX(CHAR(47), b.Serial2 + CHAR(47)) - 1) AS Mac1
+        ) x
+        OUTER APPLY (
+            SELECT TOP 1
+                CASE WHEN v.inner_nfc_mac = x.Mac1
+                     THEN v.outer_nfc_mac ELSE v.inner_nfc_mac END AS Mac2
+            FROM Garuda_WRL_LIVE.dbo.cabinet_nfc_verification v
+            WHERE (v.inner_nfc_mac = x.Mac1 OR v.outer_nfc_mac = x.Mac1)
+              AND v.inner_nfc_mac <> v.outer_nfc_mac
+            ORDER BY v.created_at DESC, v.id DESC
+        ) m2
+        WHERE b.Serial IN (' + @FG_IN_LIST_ESCAPED + ')
         ''
     ) mb
         ON mb.Serial COLLATE SQL_Latin1_General_CP1_CI_AS
