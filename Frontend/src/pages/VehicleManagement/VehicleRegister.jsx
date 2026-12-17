@@ -174,7 +174,7 @@ const VehicleRegister = () => {
               <input
                 type={INPUT[f.type]}
                 step={f.type === "n" ? "0.01" : undefined}
-                required={f.key === "VehicleNo" || f.key === "SrNo"}
+                required={f.key === "VehicleNo"}
                 value={form[f.key] ?? ""}
                 className={BOX}
                 onChange={(e) =>

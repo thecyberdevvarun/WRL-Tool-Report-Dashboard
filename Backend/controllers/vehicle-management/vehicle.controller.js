@@ -36,8 +36,9 @@ const REGISTERS = {
   scrap: {
     table: "VehicleScrap",
     title: "Scrap",
+    autoSr: true,
     fields: parse(
-      `SrNo:Serial Number|VehicleNo:Vehicle No|OutwardNo:Outward No|PartyName:Party Name|${DRIVER}|${DOCS}|SlipNo:Weight Slip No|MaterialCode:Material Code|MaterialName:Material Name|TareWeight:Tare Weight (Kg):n|GrossWeight:Gross Weight (Kg):n|SecurityPerson:Security Person|StaffPerson:Staff Person|InvoiceNo:Invoice No|InvoiceDate:Invoice Date:d|InvoiceQty:Quantity In Invoice|Remarks:Remarks`,
+      `VehicleNo:Vehicle No|OutwardNo:Outward No|PartyName:Party Name|${DRIVER}|${DOCS}|SlipNo:Weight Slip No|MaterialCode:Material Code|MaterialName:Material Name|TareWeight:Tare Weight (Kg):n|GrossWeight:Gross Weight (Kg):n|SecurityPerson:Security Person|StaffPerson:Staff Person|InvoiceNo:Invoice No|InvoiceDate:Invoice Date:d|InvoiceQty:Quantity In Invoice|Remarks:Remarks`,
     ),
   },
 };
@@ -80,7 +81,7 @@ const bind = (request, fields, body) => {
 };
 
 // That day's entries + vehicles that left that day + vehicles still inside
-const fetchRows = (pool, table, date) =>
+const fetchRows = (pool, table, date, newestFirst = false) =>
   pool
     .request()
     .input("date", sql.Date, date)
@@ -89,14 +90,16 @@ const fetchRows = (pool, table, date) =>
     SELECT * FROM ${table}
     WHERE CAST(InTime AS DATE) = @date OR CAST(OutTime AS DATE) = @date
        OR (OutTime IS NULL AND CAST(InTime AS DATE) <= @date)
-    ORDER BY InTime, Id`,
+    ORDER BY InTime ${newestFirst ? "DESC" : "ASC"}, Id ${newestFirst ? "DESC" : "ASC"}`,
     )
     .then((r) => r.recordset);
 
 export const getEntries = tryCatch(async (req, res) => {
   const { table, fields, autoSr } = getRegister(req.params.type);
   if (!req.query.date) throw new AppError("date is required", 400);
-  const data = await withPool((pool) => fetchRows(pool, table, req.query.date));
+  const data = await withPool((pool) =>
+    fetchRows(pool, table, req.query.date, true),
+  );
   res.status(200).json({
     success: true,
     message: "Entries fetched",
@@ -230,7 +233,7 @@ export const getOverview = tryCatch(async (req, res) => {
         .query(`SELECT MIN(Id) AS Id, VehicleNo, MIN(InTime) AS InTime,
         MAX(DriverName) AS DriverName, MAX(MobileNo) AS MobileNo, MAX(${PARTY[type]}) AS Party,
         MAX(PucDate) AS PucDate, MAX(InsuranceDate) AS InsuranceDate
-        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo ORDER BY MIN(InTime)`);
+        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo ORDER BY MIN(InTime) DESC, MIN(Id) DESC`);
       result.stats[type] = {
         ...counts.recordset[0],
         inside: open.recordset.length,
