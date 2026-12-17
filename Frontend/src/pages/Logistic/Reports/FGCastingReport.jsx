@@ -201,7 +201,8 @@ const FGCastingReport = () => {
                     Serial: item.FG_Serial,
                     AssetCode: item.AssetCode,
                     CustomerQR: item.CustomerQR,
-                    NFCID: item.NFCID,
+                    "NFC Inner UID": item.NFCID,
+                    "NFC Outer MAC": item.NFCID2 ?? "",
                     CreatedOn:
                       item.CreatedOn?.replace("T", " ").replace("Z", "") || "",
                   }))}
@@ -224,7 +225,8 @@ const FGCastingReport = () => {
                     "Serial",
                     "Asset Code",
                     "Customer QR",
-                    "NFC UID",
+                    "NFC Inner UID",
+                    "NFC Outer MAC",
                     "Created On",
                   ].map((h) => (
                     <th key={h} className={thCls}>
@@ -243,6 +245,7 @@ const FGCastingReport = () => {
                       <td className={tdText}>{item.AssetCode}</td>
                       <td className={tdText}>{item.CustomerQR}</td>
                       <td className={tdText}>{item.NFCID}</td>
+                      <td className={tdText}>{item.NFCID2}</td>
                       <td className={tdDate}>
                         {item.CreatedOn?.replace("T", " ").replace("Z", "")}
                       </td>
@@ -250,7 +253,7 @@ const FGCastingReport = () => {
                   ))
                 ) : (
                   <EmptyRow
-                    colSpan={7}
+                    colSpan={8}
                     message="No data found. Enter a Session ID or FG serial and click Query."
                   />
                 )}
