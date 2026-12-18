@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import { baseURL } from "../../assets/assets";
 import { formatISODateString } from "../../utils/dateUtils";
 import VehicleGroupList from "../../components/vehicle-management/VehicleGroupList";
+import VehicleQuickRange from "../../components/vehicle-management/VehicleQuickRange";
 
 const TABS = [
   ["loading", "Loading"],
@@ -22,7 +23,11 @@ const expired = (v) => v && /^\d{4}-/.test(v) && v.slice(0, 10) < today();
 
 const VehicleRegister = () => {
   const [type, setType] = useState("loading");
-  const [date, setDate] = useState(today());
+  const [range, setRange] = useState({
+    key: "today",
+    from: today(),
+    to: today(),
+  });
   const [fields, setFields] = useState([]);
   const [autoSr, setAutoSr] = useState(false);
   const [rows, setRows] = useState([]);
@@ -32,11 +37,13 @@ const VehicleRegister = () => {
   const [search, setSearch] = useState("");
   const [addingFor, setAddingFor] = useState(null);
   const formRef = useRef(null);
+  const autoKeys = useRef(new Set()); // fields filled automatically (so they can be replaced or cleared)
+  const lastLookup = useRef("");
 
   const load = async () => {
     try {
       const res = await axios.get(`${baseURL}vehicle/${type}`, {
-        params: { date },
+        params: { from: range.from, to: range.to },
       });
       setFields(res.data.fields);
       setAutoSr(res.data.autoSr);
@@ -50,6 +57,8 @@ const VehicleRegister = () => {
     setForm({});
     setEditId(null);
     setAddingFor(null);
+    autoKeys.current.clear();
+    lastLookup.current = "";
   };
   useEffect(() => {
     reset();
@@ -58,7 +67,7 @@ const VehicleRegister = () => {
   }, [type]);
   useEffect(() => {
     load();
-  }, [type, date]);
+  }, [type, range]);
 
   const run = async (request) => {
     setBusy(true);
@@ -72,6 +81,41 @@ const VehicleRegister = () => {
       return false;
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Vehicle number typed: load its last details; the guard checks and corrects them before saving
+  const autofill = async (vehicleNo) => {
+    const v = vehicleNo.trim();
+    if (!v || editId || addingFor || lastLookup.current === `${type}|${v}`)
+      return;
+    lastLookup.current = `${type}|${v}`;
+    try {
+      const res = await axios.get(`${baseURL}vehicle/lookup`, {
+        params: { type, vehicleNo: v },
+      });
+      const found = res.data.data || {};
+      setForm((cur) => {
+        const next = { ...cur };
+        autoKeys.current.forEach((k) => {
+          if (!(k in found)) next[k] = "";
+        }); // details of the previous vehicle
+        Object.entries(found).forEach(([k, val]) => {
+          if (next[k] && !autoKeys.current.has(k)) return; // never overwrite what the guard typed
+          next[k] =
+            fields.find((f) => f.key === k)?.type === "d"
+              ? String(val).slice(0, 10)
+              : val;
+          autoKeys.current.add(k);
+        });
+        return next;
+      });
+      if (Object.keys(found).length)
+        toast.success(
+          "Previous details loaded. Please check and update if needed.",
+        );
+    } catch {
+      /* lookup is only a convenience, the guard can still type everything */
     }
   };
 
@@ -154,7 +198,7 @@ const VehicleRegister = () => {
   return (
     <div className="h-full overflow-y-auto bg-gray-100 p-4 max-w-full">
       <h1 className="text-3xl font-bold text-center mb-4 text-gray-800">
-        Vehicle Management
+        Vehicle Entry
       </h1>
 
       <div className="flex flex-wrap items-center gap-3 mb-4">
@@ -170,25 +214,22 @@ const VehicleRegister = () => {
         <span className="text-sm font-semibold text-green-700">
           Vehicles inside: {inside}
         </span>
-        <div className="ml-auto flex gap-2">
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className={BOX}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <VehicleQuickRange
+            active={range.key}
+            onPick={(key, from, to) => setRange({ key, from, to })}
           />
-          <a
-            href={`${baseURL}vehicle/report?date=${date}`}
-            className={`${BTN} bg-green-500 whitespace-nowrap`}
-          >
-            Download Excel
-          </a>
         </div>
       </div>
 
       <form
         ref={formRef}
         onSubmit={handleSave}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
+          e.preventDefault();
+          if (e.target.name === "VehicleNo") autofill(e.target.value);
+        }}
         className="bg-white shadow-md rounded-lg p-6 mb-4"
       >
         {addingFor && (
@@ -215,19 +256,26 @@ const VehicleRegister = () => {
             <label key={f.key} className="text-sm font-semibold text-gray-700">
               {f.label}
               <input
+                name={f.key}
                 type={INPUT[f.type]}
                 step={f.type === "n" ? "0.01" : undefined}
                 required={f.key === "VehicleNo"}
                 value={form[f.key] ?? ""}
                 className={BOX}
-                onChange={(e) =>
+                onChange={(e) => {
+                  autoKeys.current.delete(f.key);
                   setForm({
                     ...form,
                     [f.key]:
                       f.key === "VehicleNo"
                         ? e.target.value.toUpperCase()
                         : e.target.value,
-                  })
+                  });
+                }}
+                onBlur={
+                  f.key === "VehicleNo"
+                    ? (e) => autofill(e.target.value)
+                    : undefined
                 }
               />
               {(f.key === "PucDate" || f.key === "InsuranceDate") &&
@@ -271,9 +319,6 @@ const VehicleRegister = () => {
           busy={busy}
           onEdit={edit}
           onAddMaterial={addMaterial}
-          onOut={(r) =>
-            run(() => axios.patch(`${baseURL}vehicle/${type}/${r.Id}/out`))
-          }
         />
       </div>
     </div>

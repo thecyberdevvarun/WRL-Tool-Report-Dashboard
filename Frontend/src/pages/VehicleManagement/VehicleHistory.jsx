@@ -3,6 +3,7 @@ import axios from "axios";
 import toast from "react-hot-toast";
 import { baseURL } from "../../assets/assets";
 import { formatISODateString } from "../../utils/dateUtils";
+import VehicleQuickRange from "../../components/vehicle-management/VehicleQuickRange";
 import VehicleGroupList from "../../components/vehicle-management/VehicleGroupList";
 
 const TABS = [
@@ -20,6 +21,7 @@ const VehicleHistory = () => {
   const [type, setType] = useState("loading");
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
+  const [active, setActive] = useState("month");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [fields, setFields] = useState([]);
@@ -71,18 +73,16 @@ const VehicleHistory = () => {
             {label}
           </button>
         ))}
-        <input
-          type="date"
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-          className={`${BOX} ml-auto`}
-        />
-        <input
-          type="date"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-          className={BOX}
-        />
+        <div className="ml-auto">
+          <VehicleQuickRange
+            active={active}
+            onPick={(key, f, t) => {
+              setActive(key);
+              setFrom(f);
+              setTo(t);
+            }}
+          />
+        </div>
         <input
           placeholder="Search vehicle, driver, party..."
           value={search}

@@ -16,8 +16,8 @@ import {
   Truck,
   ArrowDownToLine,
   Recycle,
-  Layers,
   Search,
+  Download,
   Calendar,
   History,
   CalendarDays,
@@ -50,10 +50,7 @@ const TYPES = {
   unloading: { label: "Unloading", icon: ArrowDownToLine, color: "#10b981" },
   scrap: { label: "Scrap", icon: Recycle, color: "#f59e0b" },
 };
-const TABS = [
-  ["all", "All", Layers],
-  ...Object.entries(TYPES).map(([k, v]) => [k, v.label, v.icon]),
-];
+const TABS = Object.entries(TYPES).map(([k, v]) => [k, v.label, v.icon]);
 const QUICK = [
   ["yesterday", "Yesterday", History, "bg-amber-500 hover:bg-amber-600"],
   ["today", "Today", Calendar, "bg-emerald-600 hover:bg-emerald-700"],
@@ -76,11 +73,13 @@ const fmtMin = (m) =>
       ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`
       : `${Math.round(m)}m`;
 const stay = (r) =>
-  (Date.now() + 19800000 - new Date(r.InTime).getTime()) / 60000;
-const docState = (v) => {
+  ((r.OutTime ? new Date(r.OutTime).getTime() : Date.now() + 19800000) -
+    new Date(r.InTime).getTime()) /
+  60000;
+const docState = (v, ref = today()) => {
   if (!v || !/^\d{4}-/.test(String(v))) return null;
   const d = String(v).slice(0, 10);
-  return d < today() ? "expired" : d <= shift(today(), 15) ? "soon" : null;
+  return d < ref ? "expired" : d <= shift(ref, 15) ? "soon" : null;
 };
 
 const Kpi = ({ label, value, icon: Icon, tone }) => (
@@ -335,9 +334,8 @@ const VehicleDashboard = () => {
   });
   const [fromIn, setFromIn] = useState(today());
   const [toIn, setToIn] = useState(today());
-  const [tab, setTab] = useState("all");
+  const [tab, setTab] = useState("loading");
   const [data, setData] = useState(null);
-  const [inside, setInside] = useState([]);
   const [loading, setLoading] = useState(false);
   const [auto, setAuto] = useState(false);
   const [lastFetched, setLastFetched] = useState(null);
@@ -346,12 +344,10 @@ const VehicleDashboard = () => {
   const fetchAll = useCallback(async (from, to) => {
     setLoading(true);
     try {
-      const [d, o] = await Promise.all([
-        axios.get(`${baseURL}vehicle/dashboard`, { params: { from, to } }),
-        axios.get(`${baseURL}vehicle/overview`, { params: { date: today() } }),
-      ]);
+      const d = await axios.get(`${baseURL}vehicle/dashboard`, {
+        params: { from, to },
+      });
       setData(d.data.data);
-      setInside(o.data.inside);
       setLastFetched(new Date());
     } catch {
       toast.error("Failed to fetch dashboard");
@@ -431,7 +427,7 @@ const VehicleDashboard = () => {
       });
     }
     const sum = (key) => types.reduce((s, t) => s + per[t][key], 0);
-    const rows = inside.filter((r) => tab === "all" || r.type === tab);
+    const rows = data?.[tab]?.visits || [];
     const dayList = Object.keys(days)
       .sort()
       .map((k) => ({ day: k, parts: types.map((t) => [t, days[k][t] || 0]) }));
@@ -459,14 +455,15 @@ const VehicleDashboard = () => {
         types.includes("loading") && per.loading.loadN
           ? per.loading.loadMin / per.loading.loadN
           : null,
-      alerts: rows.filter(
-        (r) => docState(r.PucDate) || docState(r.InsuranceDate),
-      ).length,
+      alerts: rows.filter((r) => {
+        const ref = String(r.InTime).slice(0, 10);
+        return docState(r.PucDate, ref) || docState(r.InsuranceDate, ref);
+      }).length,
     };
-  }, [data, inside, tab]);
+  }, [data, tab]);
 
-  const docCell = (v) => {
-    const st = docState(v);
+  const docCell = (v, r) => {
+    const st = docState(v, String(r.InTime).slice(0, 10));
     return (
       <span
         className={
@@ -495,12 +492,6 @@ const VehicleDashboard = () => {
       value: view.vout,
       icon: LogOut,
       tone: "bg-purple-50 text-purple-600",
-    },
-    {
-      label: "Inside Now",
-      value: view.rows.length,
-      icon: Warehouse,
-      tone: "bg-emerald-50 text-emerald-600",
     },
     {
       label: "Avg Stay",
@@ -556,17 +547,9 @@ const VehicleDashboard = () => {
           {view.peakHour != null && (
             <span className="flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 px-2.5 py-1 rounded-full font-medium">
               <Zap className="w-3 h-3" /> Busiest {view.peakHour}:00 ·{" "}
-              {view.peak} entries
+              {view.peak} vehicles
             </span>
           )}
-          <div className="flex flex-col items-center px-4 py-1.5 rounded-lg bg-blue-50 border border-blue-100 min-w-22">
-            <span className="text-xl font-bold font-mono text-blue-700">
-              {view.rows.length}
-            </span>
-            <span className="text-[10px] text-blue-500 font-medium uppercase tracking-wide">
-              Inside Now
-            </span>
-          </div>
           {lastFetched && (
             <div className="flex flex-col items-center px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 min-w-20">
               <span className="text-[11px] font-mono text-slate-600 font-semibold">
@@ -621,6 +604,12 @@ const VehicleDashboard = () => {
               )}{" "}
               {loading ? "Loading…" : "Query"}
             </button>
+            <a
+              href={`${baseURL}vehicle/report?from=${range.from}&to=${range.to}`}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold bg-white text-slate-600 border border-slate-200 hover:border-blue-300 hover:text-blue-600 cursor-pointer"
+            >
+              <Download className="w-4 h-4" /> Download Excel
+            </a>
           </div>
           <div className="w-px h-8 bg-slate-200 shrink-0" />
           <div className="flex gap-1 bg-slate-100 rounded-xl p-1">
@@ -667,10 +656,10 @@ const VehicleDashboard = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <div className="lg:col-span-2">
               <ChartWidget
-                title="Daily Entries"
+                title="Daily Vehicles"
                 icon={CalendarDays}
                 xTitle="Date"
-                yTitle="Number of entries"
+                yTitle="Number of vehicles"
                 labels={view.dayList.map((d) => dayLabel(d.day))}
                 series={view.types.map((t) => ({
                   name: TYPES[t].label,
@@ -681,7 +670,7 @@ const VehicleDashboard = () => {
                 }))}
               />
             </div>
-            <Panel title="Top Parties / Transport" note="by entries">
+            <Panel title="Top Parties / Transport" note="by vehicles">
               {view.topParties.map(([name, n]) => (
                 <div key={name} className="mb-2">
                   <div className="flex justify-between text-xs text-slate-600">
@@ -708,7 +697,7 @@ const VehicleDashboard = () => {
             title="Arrivals by Hour"
             icon={Timer}
             xTitle="Hour of day"
-            yTitle="Number of entries"
+            yTitle="Number of vehicles"
             labels={view.hours.map((_, h) => `${h}:00`)}
             series={[{ name: "Entries", color: "#0ea5e9", values: view.hours }]}
           />
@@ -720,10 +709,8 @@ const VehicleDashboard = () => {
                   <tr>
                     {[
                       "Register",
-                      "Entries",
                       "Vehicles In",
                       "Vehicles Out",
-                      "Completed",
                       "Avg Stay",
                     ].map((h) => (
                       <th key={h} className="p-2">
@@ -741,10 +728,8 @@ const VehicleDashboard = () => {
                       >
                         {v.label}
                       </td>
-                      <td className="p-2">{view.per[t].entries}</td>
                       <td className="p-2">{view.per[t].vin}</td>
                       <td className="p-2">{view.per[t].vout}</td>
-                      <td className="p-2">{view.per[t].done}</td>
                       <td className="p-2">
                         {fmtMin(
                           view.per[t].done
@@ -778,19 +763,23 @@ const VehicleDashboard = () => {
             />
           </div>
 
-          <Panel title="Vehicles Inside Now" note="live, newest first">
+          <Panel
+            title="Vehicles"
+            note={`arrived in the selected dates, newest first${view.rows.length >= 500 ? " · latest 500 shown" : ""}`}
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 text-left text-slate-500">
                   <tr>
                     {[
-                      "Register",
                       "Vehicle No",
                       "Party / Transport",
                       "Driver",
                       "Mobile",
+                      ...(tab !== "loading" ? ["Materials"] : []),
                       "In Time",
-                      "Inside For",
+                      "Out Time",
+                      "Stay",
                       "PUC",
                       "Insurance",
                     ].map((h) => (
@@ -802,33 +791,34 @@ const VehicleDashboard = () => {
                 </thead>
                 <tbody>
                   {view.rows.map((r) => (
-                    <tr
-                      key={`${r.type}-${r.Id}`}
-                      className="border-t border-slate-100"
-                    >
-                      <td
-                        className="p-2 font-semibold"
-                        style={{ color: TYPES[r.type].color }}
-                      >
-                        {TYPES[r.type].label}
-                      </td>
+                    <tr key={r.Id} className="border-t border-slate-100">
                       <td className="p-2 font-semibold">{r.VehicleNo}</td>
                       <td className="p-2">{r.Party || "—"}</td>
                       <td className="p-2">{r.DriverName || "—"}</td>
                       <td className="p-2">{r.MobileNo || "—"}</td>
+                      {tab !== "loading" && <td className="p-2">{r.Lines}</td>}
                       <td className="p-2 whitespace-nowrap">
                         {formatISODateString(r.InTime)}
                       </td>
+                      <td className="p-2 whitespace-nowrap">
+                        {r.OutTime ? (
+                          formatISODateString(r.OutTime)
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border bg-green-50 text-green-700 border-green-200">
+                            Inside
+                          </span>
+                        )}
+                      </td>
                       <td
-                        className={`p-2 whitespace-nowrap ${stay(r) > 480 ? "text-red-600 font-semibold" : ""}`}
+                        className={`p-2 whitespace-nowrap ${!r.OutTime && stay(r) > 480 ? "text-red-600 font-semibold" : ""}`}
                       >
                         {fmtMin(stay(r))}
                       </td>
                       <td className="p-2 whitespace-nowrap">
-                        {docCell(r.PucDate)}
+                        {docCell(r.PucDate, r)}
                       </td>
                       <td className="p-2 whitespace-nowrap">
-                        {docCell(r.InsuranceDate)}
+                        {docCell(r.InsuranceDate, r)}
                       </td>
                     </tr>
                   ))}
@@ -836,7 +826,7 @@ const VehicleDashboard = () => {
               </table>
               {!view.rows.length && (
                 <p className="text-center text-sm text-slate-400 py-6">
-                  No vehicles inside right now.
+                  No vehicles in the selected dates.
                 </p>
               )}
             </div>
