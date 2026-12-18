@@ -100,15 +100,13 @@ export const getEntries = tryCatch(async (req, res) => {
   const data = await withPool((pool) =>
     fetchRows(pool, table, req.query.date, true),
   );
-  res
-    .status(200)
-    .json({
-      success: true,
-      message: "Entries fetched",
-      fields,
-      autoSr: !!autoSr,
-      data,
-    });
+  res.status(200).json({
+    success: true,
+    message: "Entries fetched",
+    fields,
+    autoSr: !!autoSr,
+    data,
+  });
 });
 
 export const saveEntry = tryCatch(async (req, res) => {
@@ -141,10 +139,11 @@ export const saveEntry = tryCatch(async (req, res) => {
       ...stamps.map((s) => `CASE WHEN @${s}Weight IS NOT NULL THEN ${NOW} END`),
     ];
     if (autoSr) {
-      // Sr No restarts every day: next number for the entry date
+      // Sr No keeps increasing forever (never restarts): next number after the highest one
       cols.push("SrNo");
-      vals.push(`(SELECT COALESCE(MAX(SrNo), 0) + 1 FROM ${table} WITH (UPDLOCK, HOLDLOCK)
-        WHERE CAST(InTime AS DATE) = CAST(COALESCE(@InTime, ${NOW}) AS DATE))`);
+      vals.push(
+        `(SELECT COALESCE(MAX(SrNo), 0) + 1 FROM ${table} WITH (UPDLOCK, HOLDLOCK))`,
+      );
     }
     return request.query(
       `INSERT INTO ${table} (${cols}) OUTPUT inserted.Id, inserted.InTime VALUES (${vals})`,
@@ -268,16 +267,14 @@ export const getHistory = tryCatch(async (req, res) => {
           AND (VehicleNo LIKE @q OR DriverName LIKE @q OR CAST(SrNo AS NVARCHAR(20)) LIKE @q OR ${PARTY[req.params.type]} LIKE @q)
         ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
   );
-  res
-    .status(200)
-    .json({
-      success: true,
-      message: "History fetched",
-      fields,
-      autoSr: !!autoSr,
-      total: recordset[0]?.Total ?? 0,
-      data: recordset,
-    });
+  res.status(200).json({
+    success: true,
+    message: "History fetched",
+    fields,
+    autoSr: !!autoSr,
+    total: recordset[0]?.Total ?? 0,
+    data: recordset,
+  });
 });
 
 // Dashboard totals for a date range: daily trend, arrivals by hour, top parties
