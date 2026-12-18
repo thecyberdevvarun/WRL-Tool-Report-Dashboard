@@ -4,7 +4,6 @@ import toast from "react-hot-toast";
 import { baseURL } from "../../assets/assets";
 import { formatISODateString } from "../../utils/dateUtils";
 import VehicleGroupList from "../../components/vehicle-management/VehicleGroupList";
-import VehicleQuickRange from "../../components/vehicle-management/VehicleQuickRange";
 
 const TABS = [
   ["loading", "Loading"],
@@ -23,11 +22,6 @@ const expired = (v) => v && /^\d{4}-/.test(v) && v.slice(0, 10) < today();
 
 const VehicleRegister = () => {
   const [type, setType] = useState("loading");
-  const [range, setRange] = useState({
-    key: "today",
-    from: today(),
-    to: today(),
-  });
   const [fields, setFields] = useState([]);
   const [autoSr, setAutoSr] = useState(false);
   const [rows, setRows] = useState([]);
@@ -43,7 +37,7 @@ const VehicleRegister = () => {
   const load = async () => {
     try {
       const res = await axios.get(`${baseURL}vehicle/${type}`, {
-        params: { from: range.from, to: range.to },
+        params: { inside: 1 },
       });
       setFields(res.data.fields);
       setAutoSr(res.data.autoSr);
@@ -67,7 +61,7 @@ const VehicleRegister = () => {
   }, [type]);
   useEffect(() => {
     load();
-  }, [type, range]);
+  }, [type]);
 
   const run = async (request) => {
     setBusy(true);
@@ -214,12 +208,6 @@ const VehicleRegister = () => {
         <span className="text-sm font-semibold text-green-700">
           Vehicles inside: {inside}
         </span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <VehicleQuickRange
-            active={range.key}
-            onPick={(key, from, to) => setRange({ key, from, to })}
-          />
-        </div>
       </div>
 
       <form
@@ -311,6 +299,7 @@ const VehicleRegister = () => {
           className={`${BOX} max-w-sm mb-3`}
         />
         <VehicleGroupList
+          empty="No vehicles inside."
           rows={shown}
           fields={fields}
           type={type}

@@ -97,10 +97,20 @@ const fetchRows = (pool, table, from, to) =>
 
 export const getEntries = tryCatch(async (req, res) => {
   const { table, fields, autoSr } = getRegister(req.params.type);
-  const { date, from = date, to = date } = req.query;
-  if (!from || !to)
+  const { inside, date, from = date, to = date } = req.query;
+  if (!inside && (!from || !to))
     throw new AppError("date (or from and to) is required", 400);
-  const data = await withPool((pool) => fetchRows(pool, table, from, to));
+  // inside=1: only vehicles that have not gone out yet, whatever day they came in
+  const data = await withPool((pool) =>
+    inside
+      ? pool
+          .request()
+          .query(
+            `SELECT * FROM ${table} WHERE OutTime IS NULL ORDER BY InTime DESC, Id DESC`,
+          )
+          .then((r) => r.recordset)
+      : fetchRows(pool, table, from, to),
+  );
   res
     .status(200)
     .json({
@@ -306,8 +316,7 @@ export const getHistory = tryCatch(async (req, res) => {
       .input("q", sql.NVarChar(100), `%${search}%`)
       .input("offset", sql.Int, offset)
       .query(`SELECT *, COUNT(*) OVER() AS Total FROM ${table}
-        WHERE CAST(InTime AS DATE) BETWEEN @from AND @to
-          AND (VehicleNo LIKE @q OR DriverName LIKE @q OR CAST(SrNo AS NVARCHAR(20)) LIKE @q OR ${PARTY[req.params.type]} LIKE @q)
+        ${historyWhere(req.params.type, req.query.shift)}
         ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
   );
   res
@@ -422,4 +431,118 @@ export const lookupVehicle = tryCatch(async (req, res) => {
   res
     .status(200)
     .json({ success: true, message: "Vehicle details fetched", data });
+});
+
+// ---------- Shift-wise history ----------
+// Working day = 08:00 to 08:00. Day shift 08:00-20:00, Night shift 20:00-08:00 (belongs to the day it started).
+const SHIFTS = {
+  day: "AND DATEPART(HOUR, InTime) BETWEEN 8 AND 19",
+  night: "AND (DATEPART(HOUR, InTime) >= 20 OR DATEPART(HOUR, InTime) < 8)",
+};
+const historyWhere = (
+  type,
+  shift,
+) => `WHERE InTime >= DATEADD(HOUR, 8, CAST(@from AS DATETIME))
+  AND InTime < DATEADD(HOUR, 8, DATEADD(DAY, 1, CAST(@to AS DATETIME)))
+  AND (VehicleNo LIKE @q OR DriverName LIKE @q OR CAST(SrNo AS NVARCHAR(20)) LIKE @q OR ${PARTY[type]} LIKE @q)
+  ${Object.hasOwn(SHIFTS, shift) ? SHIFTS[shift] : ""}`;
+
+const shiftOf = (inTime) => {
+  const d = new Date(inTime),
+    h = d.getUTCHours();
+  if (h < 8) d.setUTCDate(d.getUTCDate() - 1);
+  return {
+    date: d.toISOString().slice(0, 10),
+    name: h >= 8 && h < 20 ? "Day" : "Night",
+  };
+};
+
+export const exportHistory = tryCatch(async (req, res) => {
+  const { table, title, fields, autoSr } = getRegister(req.params.type);
+  const { from, to, search = "", shift } = req.query;
+  if (!from || !to) throw new AppError("from and to dates are required", 400);
+  const { recordset } = await withPool((pool) =>
+    pool
+      .request()
+      .input("from", sql.Date, from)
+      .input("to", sql.Date, to)
+      .input("q", sql.NVarChar(100), `%${search}%`)
+      .query(
+        `SELECT * FROM ${table} ${historyWhere(req.params.type, shift)} ORDER BY InTime, Id`,
+      ),
+  );
+
+  const book = new ExcelJS.Workbook();
+  const summary = book.addWorksheet("Shift Summary");
+  summary.columns = [
+    { key: "date", header: "Shift Date", width: 14 },
+    { key: "name", header: "Shift", width: 10 },
+    { key: "vehicles", header: "Vehicles", width: 12 },
+    { key: "lines", header: "Entries", width: 12 },
+  ];
+  summary.getRow(1).font = { bold: true };
+
+  const time = (key, header) => ({
+    key,
+    header,
+    width: 18,
+    style: { numFmt: "dd-mm-yyyy hh:mm" },
+  });
+  const sheet = book.addWorksheet(title);
+  sheet.columns = [
+    { key: "ShiftDate", header: "Shift Date", width: 12 },
+    { key: "ShiftName", header: "Shift", width: 9 },
+    ...(autoSr ? [{ key: "SrNo", header: "Sr No", width: 8 }] : []),
+    time("InTime", "In Time"),
+    time("OutTime", "Out Time"),
+    ...fields.map((f) =>
+      f.type === "dt"
+        ? time(f.key, f.label)
+        : {
+            key: f.key,
+            header: f.label,
+            width: 18,
+            style: f.type === "d" ? { numFmt: "dd-mm-yyyy" } : {},
+          },
+    ),
+    ...(title === "Scrap"
+      ? [
+          time("TareTime", "Tare Time"),
+          time("GrossTime", "Gross Time"),
+          { key: "NetWeight", header: "Net Weight (Kg)", width: 16 },
+        ]
+      : []),
+  ];
+  sheet.getRow(1).font = { bold: true };
+
+  const groups = new Map(); // one line per shift: vehicles are counted once even with several materials
+  recordset.forEach((r) => {
+    const s = shiftOf(r.InTime);
+    sheet.addRow({ ...r, ShiftDate: s.date, ShiftName: s.name });
+    const g = groups.get(`${s.date}|${s.name}`) || {
+      ...s,
+      visits: new Set(),
+      lines: 0,
+    };
+    g.visits.add(
+      `${r.VehicleNo}|${String(r.InTime.toISOString()).slice(0, 16)}`,
+    );
+    g.lines += 1;
+    groups.set(`${s.date}|${s.name}`, g);
+  });
+  [...groups.values()].forEach((g) =>
+    summary.addRow({
+      date: g.date,
+      name: g.name,
+      vehicles: g.visits.size,
+      lines: g.lines,
+    }),
+  );
+
+  const file = await book.xlsx.writeBuffer();
+  res
+    .attachment(
+      `Vehicle_${title}_History_${from}_to_${to}${Object.hasOwn(SHIFTS, shift) ? `_${shift}` : ""}.xlsx`,
+    )
+    .send(Buffer.from(file));
 });
