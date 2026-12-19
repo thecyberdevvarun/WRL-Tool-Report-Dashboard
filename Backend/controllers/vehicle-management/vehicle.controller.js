@@ -111,15 +111,13 @@ export const getEntries = tryCatch(async (req, res) => {
           .then((r) => r.recordset)
       : fetchRows(pool, table, from, to),
   );
-  res
-    .status(200)
-    .json({
-      success: true,
-      message: "Entries fetched",
-      fields,
-      autoSr: !!autoSr,
-      data,
-    });
+  res.status(200).json({
+    success: true,
+    message: "Entries fetched",
+    fields,
+    autoSr: !!autoSr,
+    data,
+  });
 });
 
 export const saveEntry = tryCatch(async (req, res) => {
@@ -175,15 +173,29 @@ export const saveEntry = tryCatch(async (req, res) => {
   });
 });
 
-// Marks every open line of that vehicle as out (one vehicle can carry many materials)
+// Strict Out: closes only the open lines of ONE visit (same vehicle + same In time). Other visits are never touched.
 export const vehicleOut = tryCatch(async (req, res) => {
   const { table } = getRegister(req.params.type);
+  const vehicleNo = String(req.body?.vehicleNo || "")
+    .trim()
+    .toUpperCase();
+  if (!vehicleNo)
+    throw new AppError("Vehicle number is required to mark a vehicle out", 400);
   const result = await withPool((pool) =>
-    pool.request().input("id", sql.Int, req.params.id).query(`
+    pool
+      .request()
+      .input("id", sql.Int, req.params.id)
+      .input("v", sql.NVarChar(20), vehicleNo).query(`
       UPDATE ${table} SET OutTime = ${NOW}
-      WHERE OutTime IS NULL AND VehicleNo = (SELECT VehicleNo FROM ${table} WHERE Id = @id)`),
+      WHERE OutTime IS NULL AND VehicleNo = @v
+        AND CONVERT(VARCHAR(16), InTime, 120) =
+          (SELECT CONVERT(VARCHAR(16), InTime, 120) FROM ${table} WHERE Id = @id AND VehicleNo = @v)`),
   );
-  if (!result.rowsAffected[0]) throw new AppError("Vehicle already out", 409);
+  if (!result.rowsAffected[0])
+    throw new AppError(
+      "Nothing marked out: the vehicle is already out or the entry does not match this vehicle",
+      409,
+    );
   res.status(200).json({ success: true, message: "Vehicle marked out" });
 });
 
@@ -291,7 +303,7 @@ export const getOverview = tryCatch(async (req, res) => {
         .query(`SELECT MIN(Id) AS Id, VehicleNo, MIN(InTime) AS InTime,
         MAX(DriverName) AS DriverName, MAX(MobileNo) AS MobileNo, MAX(${PARTY[type]}) AS Party,
         MAX(PucDate) AS PucDate, MAX(InsuranceDate) AS InsuranceDate
-        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo ORDER BY MIN(InTime) DESC, MIN(Id) DESC`);
+        FROM ${table} WHERE OutTime IS NULL GROUP BY VehicleNo, CONVERT(VARCHAR(16), InTime, 120) ORDER BY MIN(InTime) DESC, MIN(Id) DESC`);
       result.stats[type] = {
         ...counts.recordset[0],
         inside: open.recordset.length,
@@ -319,16 +331,14 @@ export const getHistory = tryCatch(async (req, res) => {
         ${historyWhere(req.params.type, req.query.shift)}
         ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
   );
-  res
-    .status(200)
-    .json({
-      success: true,
-      message: "History fetched",
-      fields,
-      autoSr: !!autoSr,
-      total: recordset[0]?.Total ?? 0,
-      data: recordset,
-    });
+  res.status(200).json({
+    success: true,
+    message: "History fetched",
+    fields,
+    autoSr: !!autoSr,
+    total: recordset[0]?.Total ?? 0,
+    data: recordset,
+  });
 });
 
 // Dashboard totals for a date range: daily trend, arrivals by hour, top parties
