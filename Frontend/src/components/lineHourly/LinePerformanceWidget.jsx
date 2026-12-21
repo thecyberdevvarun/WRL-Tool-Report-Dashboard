@@ -13,7 +13,7 @@ const LINE_TARGET_UPH = {
 const LINE_HEADERS = [
   "Line",
   "Count",
-  "Active Hours",
+  "Avail. Hrs",
   "Target UPH",
   "Actual UPH",
   "Achieved %",
@@ -35,7 +35,7 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
 
     return {
       count,
-      activeHours,
+      activeHours: Math.round(activeHours * 100) / 100,
       targetUPH,
       actualUPH: Math.round(rawUPH),
       achieved: targetUPH > 0 ? Math.round((rawUPH / targetUPH) * 100) : 0,
@@ -226,7 +226,19 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
                       {m.count.toLocaleString()}
                     </td>
 
-                    <td style={{ ...td, color: "#64748b" }}>{m.activeHours}</td>
+                    <td
+                      style={{ ...td, color: "#64748b" }}
+                      title={
+                        row.ScheduleConfigured
+                          ? "Time passed in this line's shifts, minus its breaks"
+                          : "No shifts/breaks set for this line (Production › Line Shift & Breaks) — using full elapsed time"
+                      }
+                    >
+                      {m.activeHours}
+                      {!row.ScheduleConfigured && (
+                        <span style={{ color: "#f59e0b", marginLeft: 2 }}>*</span>
+                      )}
+                    </td>
 
                     <td style={{ ...td, color: "#64748b" }}>{m.targetUPH}</td>
 

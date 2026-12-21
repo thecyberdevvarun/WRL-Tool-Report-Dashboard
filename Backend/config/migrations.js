@@ -1255,5 +1255,28 @@ export const runMigrations = async (pool3) => {
     `);
   }
 
+  // ── ProductionLineSchedule: per-line shift + break timings for assembly
+  //    lines (Production › Line Shift & Breaks). Separate from ShiftConfigs,
+  //    which is the IoT Part Process shift master — the lines run their own
+  //    timings, and each line has its own lunch/dinner/tea breaks. Used by
+  //    the Line Hourly Report to compute UPH against actual available time.
+  await pool3.request().query(`
+    IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 'ProductionLineSchedule')
+    BEGIN
+      CREATE TABLE ProductionLineSchedule (
+        Id         INT IDENTITY(1,1) PRIMARY KEY,
+        LineName   NVARCHAR(50)  NOT NULL,
+        EntryType  NVARCHAR(10)  NOT NULL,  -- 'Shift' | 'Break'
+        Name       NVARCHAR(100) NOT NULL,
+        StartTime  NVARCHAR(5)   NOT NULL,  -- HH:MM
+        EndTime    NVARCHAR(5)   NOT NULL,  -- HH:MM (<= StartTime means it crosses midnight)
+        Status     BIT           NOT NULL DEFAULT 1,
+        UpdatedBy  NVARCHAR(100) NULL,
+        UpdatedAt  DATETIME      NOT NULL DEFAULT GETDATE()
+      );
+      PRINT 'Migration: Created ProductionLineSchedule table';
+    END
+  `);
+
   console.log("Migrations completed.");
 };

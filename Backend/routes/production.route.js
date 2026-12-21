@@ -1,5 +1,12 @@
 import express from "express";
 import { authenticate } from "../middlewares/auth.js";
+import { requirePageAccess } from "../middlewares/role-guard.js";
+import {
+  getLineSchedule,
+  createLineSchedule,
+  updateLineSchedule,
+  deleteLineSchedule,
+} from "../controllers/production/settings/line-schedule.controller.js";
 import {
   productionReportExportData,
   fetchFGData,
@@ -128,6 +135,18 @@ router.get("/month-fgdata", authenticate, fetchQuickFiltersData);
 router.get("/hourly-summary", authenticate, getHourlySummary);
 router.get("/hourly-model-count", authenticate, getHourlyModelCount);
 router.get("/hourly-category-count", authenticate, getHourlyCategoryCount);
+
+// -----------------> Line Shift & Breaks (settings)
+// Read is open to any signed-in user (the Line Hourly Report needs it);
+// changes require access to the settings page itself.
+const lineScheduleGuard = requirePageAccess(
+  "production",
+  "/production/line-shift-breaks",
+);
+router.get("/line-schedule", authenticate, getLineSchedule);
+router.post("/line-schedule", authenticate, lineScheduleGuard, createLineSchedule);
+router.put("/line-schedule/:id", authenticate, lineScheduleGuard, updateLineSchedule);
+router.delete("/line-schedule/:id", authenticate, lineScheduleGuard, deleteLineSchedule);
 
 // -----------------> Line Hourly Report
 // Final FG Stage
