@@ -1,5 +1,9 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import axios from "axios";
+import {
+  PRODUCTION_LINES,
+  availableMinutes,
+} from "../../../utils/lineSchedule.js";
 import toast from "react-hot-toast";
 import { baseURL } from "../../../assets/assets.js";
 import HourlyWidget from "../../../components/lineHourly/HourlyWidget.jsx";
@@ -53,12 +57,29 @@ const mapLinePerformance = (data = []) => {
   });
 };
 
-// The hourly endpoints return one row for each date/hour bucket that had
-// production. Count those rows instead of using the selected range duration.
-const getActiveHours = (rows = []) => (Array.isArray(rows) ? rows.length : 0);
+// -- Available production time ---------------------------------------------------
+// UPH = count / hours actually available on that line: the time that has
+// passed in the queried range (capped at "now", so a range ending in the
+// future only counts elapsed time), inside the line's shifts, minus the
+// line's breaks — all from Production › Settings › Line Shift & Breaks.
+const parseLocal = (s) => (s ? new Date(s.replace(" ", "T")).getTime() : NaN);
 
-const getActiveHoursFromStreams = (...streams) =>
-  Math.max(0, ...streams.map((rows) => getActiveHours(rows)));
+const computeLineHours = (startStr, endStr, entries = []) => {
+  const a = parseLocal(startStr);
+  const b = Math.min(parseLocal(endStr), Date.now());
+  const out = {};
+  for (const line of PRODUCTION_LINES) {
+    const lineEntries = entries.filter((e) => e.lineName === line);
+    out[line] = {
+      hours:
+        Number.isFinite(a) && Number.isFinite(b)
+          ? availableMinutes(a, b, lineEntries) / 60
+          : 0,
+      configured: lineEntries.some((e) => e.status !== false && e.status !== 0),
+    };
+  }
+  return out;
+};
 
 // -- Constants ------------------------------------------------------------------
 const LINE_TABS = [
@@ -155,6 +176,9 @@ const LineHourlyReport = () => {
     StartTime: "",
     EndTime: "",
   });
+
+  // Per-line shift & break timings (Production › Settings › Line Shift & Breaks)
+  const [lineSchedule, setLineSchedule] = useState([]);
 
   const refreshRef = useRef(null);
   const cdRef = useRef(null);
@@ -339,7 +363,14 @@ const LineHourlyReport = () => {
       setApiData(EMPTY);
       setAppliedParams(params);
       try {
-        const updates = await fetchForType(lt, params);
+        const [updates, schedule] = await Promise.all([
+          fetchForType(lt, params),
+          axios
+            .get(`${API}/line-schedule`)
+            .then((r) => r.data?.data || [])
+            .catch(() => null),
+        ]);
+        if (schedule) setLineSchedule(schedule);
         setApiData((prev) => ({ ...prev, ...updates }));
         setLastFetched(new Date());
       } catch (err) {
@@ -349,7 +380,7 @@ const LineHourlyReport = () => {
         setLoading(false);
       }
     },
-    [fetchForType],
+    [fetchForType, API],
   );
 
   // -- Handlers ---------------------------------------------------------------
@@ -489,6 +520,39 @@ const LineHourlyReport = () => {
     };
   }, [apiData, lineType]);
 
+  // Hours available per line in the queried range: time passed (up to the
+  // moment of the fetch) inside the line's shifts, minus its breaks.
+  const lineHours = useMemo(
+    () =>
+      computeLineHours(
+        appliedParams.StartTime,
+        appliedParams.EndTime,
+        lineSchedule,
+      ),
+    // lastFetched re-evaluates "now" on every (auto-)refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appliedParams, lineSchedule, lastFetched],
+  );
+
+  // Header average: the longest available time among lines that produced
+  // in this stage (lines run in parallel, so their hours don't add up).
+  const availableHours = useMemo(() => {
+    const d = apiData;
+    const rows =
+      {
+        final_line: d.finalLinePerformance,
+        final_loading: d.finalLoadingLinePerformance,
+        post_Foaming: d.postLinePerformance,
+        Foaming: d.foamLinePerformance,
+      }[lineType] || [];
+    return Math.max(
+      0,
+      ...rows
+        .filter((r) => Number(r.TotalCount) > 0)
+        .map((r) => lineHours[r.category]?.hours || 0),
+    );
+  }, [apiData, lineType, lineHours]);
+
   // -- Insights ---------------------------------------------------------------
   const insights = useMemo(() => {
     if (!grandTotal) return null;
@@ -529,7 +593,8 @@ const LineHourlyReport = () => {
 
     const hours = Object.entries(hourMap);
     if (!hours.length) return null;
-    const avg = Math.round(grandTotal / hours.length);
+    const avg =
+      availableHours > 0 ? Math.round(grandTotal / availableHours) : 0;
     const peakEntry = hours.reduce((m, e) => (e[1] > m[1] ? e : m), hours[0]);
     let day = 0;
     for (const [h, v] of hours) {
@@ -538,7 +603,7 @@ const LineHourlyReport = () => {
     }
     const dayPct = grandTotal > 0 ? Math.round((day / grandTotal) * 100) : 0;
     return { avg, peakHour: peakEntry[0], peakCount: peakEntry[1], dayPct };
-  }, [apiData, lineType, grandTotal]);
+  }, [apiData, lineType, grandTotal, availableHours]);
 
   // -- Export -----------------------------------------------------------------
   const exportAll = () => {
@@ -769,52 +834,24 @@ const LineHourlyReport = () => {
     return configs[lineType] || [];
   }, [apiData, lineType]);
 
-  // Attach the active production-hour count from each line's own hourly data.
+  // Attach each line's available production hours (time passed in its shifts
+  // minus its breaks) so UPH reflects the real time that has passed.
   const linePerformanceData = useMemo(() => {
     const d = apiData;
-    let performanceRows = [];
-    let activeHoursByLine = {};
-
-    if (lineType === "final_line") {
-      performanceRows = d.finalLinePerformance;
-      activeHoursByLine = {
-        Freezer: getActiveHours(d.finalFreezer),
-        Chocolate: getActiveHours(d.finalChoc),
-        "Visi Cooler": getActiveHours(d.visiFinal),
-        SUS: getActiveHours(d.finalSUS),
-      };
-    } else if (lineType === "final_loading") {
-      performanceRows = d.finalLoadingLinePerformance;
-      activeHoursByLine = {
-        Freezer: getActiveHours(d.finalFreezerLoading),
-        Chocolate: getActiveHours(d.finalChocLoading),
-        "Visi Cooler": getActiveHours(d.visiLoading),
-        SUS: getActiveHours(d.finalSUSLoading),
-      };
-    } else if (lineType === "post_Foaming") {
-      performanceRows = d.postLinePerformance;
-      activeHoursByLine = {
-        // These three freezer streams are separate queries. Their exact union
-        // cannot be reconstructed because the API returns TIMEHOUR but omits
-        // the full date/hour key. Use the largest stream count as a conservative
-        // estimate rather than adding potentially overlapping hours.
-        Freezer: getActiveHoursFromStreams(d.postGrpA, d.postGrpB, d.postFOW),
-        Chocolate: getActiveHours(d.postChoc),
-        "Visi Cooler": getActiveHours(d.visiPost),
-        SUS: getActiveHours(d.postSUS),
-      };
-    } else if (lineType === "Foaming") {
-      performanceRows = d.foamLinePerformance;
-      activeHoursByLine = {
-        Freezer: getActiveHoursFromStreams(d.foamA, d.foamB),
-      };
-    }
+    const performanceRows =
+      {
+        final_line: d.finalLinePerformance,
+        final_loading: d.finalLoadingLinePerformance,
+        post_Foaming: d.postLinePerformance,
+        Foaming: d.foamLinePerformance,
+      }[lineType] || [];
 
     return performanceRows.map((row) => ({
       ...row,
-      ActiveHours: activeHoursByLine[row.category] || 0,
+      ActiveHours: lineHours[row.category]?.hours || 0,
+      ScheduleConfigured: !!lineHours[row.category]?.configured,
     }));
-  }, [apiData, lineType]);
+  }, [apiData, lineType, lineHours]);
 
   // -- Grid layout helpers ----------------------------------------------------
   const is7 = widgetConfig.length === 7;

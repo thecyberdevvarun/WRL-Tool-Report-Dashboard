@@ -31,6 +31,9 @@ const Overview = lazy(() => import("../pages/Production/Operations/Overview"));
 const HourlyReport = lazy(
   () => import("../pages/Production/Reports/HourlyReport"),
 );
+const LineShiftBreaks = lazy(
+  () => import("../pages/Production/Settings/LineShiftBreaks"),
+);
 const LineHourlyReport = lazy(
   () => import("../pages/Production/Reports/LineHourlyReport"),
 );
@@ -375,6 +378,7 @@ export const ROUTE_CONFIG = [
       { key: "reports", label: "Reports" },
       { key: "traceability", label: "Traceability" },
       { key: "trend", label: "Trend" },
+      { key: "settings", label: "Settings" },
     ],
     items: [
       {
@@ -394,6 +398,12 @@ export const ROUTE_CONFIG = [
         label: "Line Hourly Report",
         component: LineHourlyReport,
         group: "reports",
+      },
+      {
+        path: "/production/line-shift-breaks",
+        label: "Line Shift & Breaks",
+        component: LineShiftBreaks,
+        group: "settings",
       },
       {
         path: "/production/line-wise-report",
