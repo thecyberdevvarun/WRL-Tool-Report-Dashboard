@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
 import { baseURL } from "../../assets/assets";
 import { formatISODateString } from "../../utils/dateUtils";
+import VehicleGroupList from "../../components/vehicle-management/VehicleGroupList";
 
 const TABS = [
   ["loading", "Loading"],
@@ -21,7 +22,6 @@ const expired = (v) => v && /^\d{4}-/.test(v) && v.slice(0, 10) < today();
 
 const VehicleRegister = () => {
   const [type, setType] = useState("loading");
-  const [date, setDate] = useState(today());
   const [fields, setFields] = useState([]);
   const [autoSr, setAutoSr] = useState(false);
   const [rows, setRows] = useState([]);
@@ -29,11 +29,15 @@ const VehicleRegister = () => {
   const [editId, setEditId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
+  const [addingFor, setAddingFor] = useState(null);
+  const formRef = useRef(null);
+  const autoKeys = useRef(new Set()); // fields filled automatically (so they can be replaced or cleared)
+  const lastLookup = useRef("");
 
   const load = async () => {
     try {
       const res = await axios.get(`${baseURL}vehicle/${type}`, {
-        params: { date },
+        params: { inside: 1 },
       });
       setFields(res.data.fields);
       setAutoSr(res.data.autoSr);
@@ -46,6 +50,9 @@ const VehicleRegister = () => {
   const reset = () => {
     setForm({});
     setEditId(null);
+    setAddingFor(null);
+    autoKeys.current.clear();
+    lastLookup.current = "";
   };
   useEffect(() => {
     reset();
@@ -54,7 +61,7 @@ const VehicleRegister = () => {
   }, [type]);
   useEffect(() => {
     load();
-  }, [type, date]);
+  }, [type]);
 
   const run = async (request) => {
     setBusy(true);
@@ -62,7 +69,7 @@ const VehicleRegister = () => {
       const res = await request();
       toast.success(res.data.message);
       await load();
-      return true;
+      return res;
     } catch (error) {
       toast.error(error.response?.data?.message || "Something went wrong");
       return false;
@@ -71,14 +78,74 @@ const VehicleRegister = () => {
     }
   };
 
-  const handleSave = async (e) => {
-    e.preventDefault();
-    const ok = await run(() =>
+  // Vehicle number typed: load its last details; the guard checks and corrects them before saving
+  const autofill = async (vehicleNo) => {
+    const v = vehicleNo.trim();
+    if (!v || editId || addingFor || lastLookup.current === `${type}|${v}`)
+      return;
+    lastLookup.current = `${type}|${v}`;
+    try {
+      const res = await axios.get(`${baseURL}vehicle/lookup`, {
+        params: { type, vehicleNo: v },
+      });
+      const found = res.data.data || {};
+      setForm((cur) => {
+        const next = { ...cur };
+        autoKeys.current.forEach((k) => {
+          if (!(k in found)) next[k] = "";
+        }); // details of the previous vehicle
+        Object.entries(found).forEach(([k, val]) => {
+          if (next[k] && !autoKeys.current.has(k)) return; // never overwrite what the guard typed
+          next[k] =
+            fields.find((f) => f.key === k)?.type === "d"
+              ? String(val).slice(0, 10)
+              : val;
+          autoKeys.current.add(k);
+        });
+        return next;
+      });
+      if (Object.keys(found).length)
+        toast.success(
+          "Previous details loaded. Please check and update if needed.",
+        );
+    } catch {
+      /* lookup is only a convenience, the guard can still type everything */
+    }
+  };
+
+  const toTop = () =>
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  // Next material of the same vehicle: keep vehicle details, clear the material and its weights
+  const nextLine = (src, inTime) => {
+    const next = { ...src, InTime: inTime };
+    [
+      "Material",
+      "MaterialCode",
+      "MaterialName",
+      "SlipNo",
+      "GrossWeight",
+      "InvoiceQty",
+    ].forEach((k) => delete next[k]);
+    if (type === "scrap")
+      next.TareWeight = src.GrossWeight || src.TareWeight || "";
+    return next;
+  };
+
+  const handleSave = async (e, another = false) => {
+    e?.preventDefault();
+    if (another && !formRef.current.reportValidity()) return;
+    const res = await run(() =>
       editId
         ? axios.put(`${baseURL}vehicle/${type}/${editId}`, form)
         : axios.post(`${baseURL}vehicle/${type}`, form),
     );
-    if (ok) reset();
+    if (!res) return;
+    if (!another) return reset();
+    setForm(nextLine(form, res.data.data?.inTime || form.InTime));
+    setEditId(null);
+    setAddingFor(form.VehicleNo);
+    toTop();
   };
 
   const toForm = (row) =>
@@ -94,26 +161,20 @@ const VehicleRegister = () => {
     );
 
   const edit = (row) => {
-    setForm(toForm(row));
+    setForm({ ...toForm(row), InTime: row.InTime });
     setEditId(row.Id);
+    setAddingFor(null);
+    toTop();
   };
 
-  // Same vehicle, next material: copy details, clear the material fields
   const addMaterial = (row) => {
-    const next = { ...toForm(row), InTime: row.InTime };
-    [
-      "Material",
-      "MaterialCode",
-      "MaterialName",
-      "SlipNo",
-      "GrossWeight",
-      "InvoiceQty",
-    ].forEach((k) => delete next[k]);
-    next.TareWeight = row.GrossWeight ?? "";
-    setForm(next);
+    setForm(nextLine({ ...toForm(row), InTime: row.InTime }, row.InTime));
     setEditId(null);
+    setAddingFor(row.VehicleNo);
+    toTop();
   };
 
+  const saved = rows.filter((r) => r.VehicleNo === addingFor && !r.OutTime);
   const shown = rows.filter((r) =>
     `${r.SrNo ?? ""} ${r.VehicleNo} ${r.DriverName} ${r.PartyName || r.TransportName || ""}`
       .toLowerCase()
@@ -131,7 +192,7 @@ const VehicleRegister = () => {
   return (
     <div className="h-full overflow-y-auto bg-gray-100 p-4 max-w-full">
       <h1 className="text-3xl font-bold text-center mb-4 text-gray-800">
-        Vehicle Management
+        Vehicle Entry
       </h1>
 
       <div className="flex flex-wrap items-center gap-3 mb-4">
@@ -147,44 +208,62 @@ const VehicleRegister = () => {
         <span className="text-sm font-semibold text-green-700">
           Vehicles inside: {inside}
         </span>
-        <div className="ml-auto flex gap-2">
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className={BOX}
-          />
-          <a
-            href={`${baseURL}vehicle/report?date=${date}`}
-            className={`${BTN} bg-green-500 whitespace-nowrap`}
-          >
-            Download Excel
-          </a>
-        </div>
       </div>
 
       <form
+        ref={formRef}
         onSubmit={handleSave}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
+          e.preventDefault();
+          if (e.target.name === "VehicleNo") autofill(e.target.value);
+        }}
         className="bg-white shadow-md rounded-lg p-6 mb-4"
       >
+        {addingFor && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-800">
+            <span>
+              Adding another material for <b>{addingFor}</b> · {saved.length}{" "}
+              line(s) saved
+              {type === "scrap" &&
+                ` · Net so far ${saved.reduce((sum, r) => sum + (Number(r.NetWeight) || 0), 0)} Kg`}
+              . Enter the next material
+              {type === "scrap" ? " and its weights" : ""}.
+            </span>
+            <button
+              type="button"
+              onClick={reset}
+              className="font-semibold text-blue-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           {fields.map((f) => (
             <label key={f.key} className="text-sm font-semibold text-gray-700">
               {f.label}
               <input
+                name={f.key}
                 type={INPUT[f.type]}
                 step={f.type === "n" ? "0.01" : undefined}
                 required={f.key === "VehicleNo"}
                 value={form[f.key] ?? ""}
                 className={BOX}
-                onChange={(e) =>
+                onChange={(e) => {
+                  autoKeys.current.delete(f.key);
                   setForm({
                     ...form,
                     [f.key]:
                       f.key === "VehicleNo"
                         ? e.target.value.toUpperCase()
                         : e.target.value,
-                  })
+                  });
+                }}
+                onBlur={
+                  f.key === "VehicleNo"
+                    ? (e) => autofill(e.target.value)
+                    : undefined
                 }
               />
               {(f.key === "PucDate" || f.key === "InsuranceDate") &&
@@ -196,7 +275,11 @@ const VehicleRegister = () => {
         </div>
         <div className="mt-4 flex justify-center gap-3">
           <button disabled={busy} className={`${BTN} bg-blue-500`}>
-            {editId ? "Update Entry" : "Vehicle In"}
+            {editId
+              ? "Update Entry"
+              : addingFor
+                ? "Save Material"
+                : "Vehicle In"}
           </button>
           <button
             type="button"
@@ -215,88 +298,17 @@ const VehicleRegister = () => {
           onChange={(e) => setSearch(e.target.value)}
           className={`${BOX} max-w-sm mb-3`}
         />
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-gray-100 text-left text-gray-600">
-              <tr>
-                {[
-                  ...(autoSr ? ["Sr No"] : []),
-                  "In Time",
-                  "Out Time",
-                  ...fields.map((f) => f.label),
-                  ...(type === "scrap" ? ["Net Weight"] : []),
-                  "Actions",
-                ].map((h) => (
-                  <th key={h} className="p-2 whitespace-nowrap">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr
-                  key={r.Id}
-                  className={`border-b border-gray-100 ${r.OutTime ? "" : "bg-green-50"}`}
-                >
-                  {autoSr && (
-                    <td className="p-2 font-semibold">{r.SrNo ?? "—"}</td>
-                  )}
-                  <td className="p-2 whitespace-nowrap">
-                    {formatISODateString(r.InTime)}
-                  </td>
-                  <td className="p-2 whitespace-nowrap">
-                    {r.OutTime ? formatISODateString(r.OutTime) : "Inside"}
-                  </td>
-                  {fields.map((f) => (
-                    <td key={f.key} className="p-2 whitespace-nowrap">
-                      {cell(r, f)}
-                    </td>
-                  ))}
-                  {type === "scrap" && (
-                    <td className="p-2 font-semibold">{r.NetWeight ?? "—"}</td>
-                  )}
-                  <td className="p-2 whitespace-nowrap space-x-3 font-semibold">
-                    <button
-                      onClick={() => edit(r)}
-                      className="text-blue-600 cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                    {type !== "loading" && !r.OutTime && (
-                      <button
-                        onClick={() => addMaterial(r)}
-                        className="text-purple-600 cursor-pointer"
-                      >
-                        Add material
-                      </button>
-                    )}
-                    {!r.OutTime && (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          run(() =>
-                            axios.patch(
-                              `${baseURL}vehicle/${type}/${r.Id}/out`,
-                            ),
-                          )
-                        }
-                        className="text-red-600 cursor-pointer"
-                      >
-                        Out
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!shown.length && (
-            <p className="text-center text-gray-500 py-6">
-              No vehicles for this date.
-            </p>
-          )}
-        </div>
+        <VehicleGroupList
+          empty="No vehicles inside."
+          rows={shown}
+          fields={fields}
+          type={type}
+          autoSr={autoSr}
+          cell={cell}
+          busy={busy}
+          onEdit={edit}
+          onAddMaterial={addMaterial}
+        />
       </div>
     </div>
   );

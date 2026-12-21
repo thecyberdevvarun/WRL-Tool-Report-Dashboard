@@ -3,6 +3,8 @@ import axios from "axios";
 import toast from "react-hot-toast";
 import { baseURL } from "../../assets/assets";
 import { formatISODateString } from "../../utils/dateUtils";
+import VehicleQuickRange from "../../components/vehicle-management/VehicleQuickRange";
+import VehicleGroupList from "../../components/vehicle-management/VehicleGroupList";
 
 const TABS = [
   ["loading", "Loading"],
@@ -19,6 +21,7 @@ const VehicleHistory = () => {
   const [type, setType] = useState("loading");
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
+  const [active, setActive] = useState("month");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [fields, setFields] = useState([]);
@@ -70,18 +73,16 @@ const VehicleHistory = () => {
             {label}
           </button>
         ))}
-        <input
-          type="date"
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-          className={`${BOX} ml-auto`}
-        />
-        <input
-          type="date"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-          className={BOX}
-        />
+        <div className="ml-auto">
+          <VehicleQuickRange
+            active={active}
+            onPick={(key, f, t) => {
+              setActive(key);
+              setFrom(f);
+              setTo(t);
+            }}
+          />
+        </div>
         <input
           placeholder="Search vehicle, driver, party..."
           value={search}
@@ -90,47 +91,14 @@ const VehicleHistory = () => {
         />
       </div>
       <div className="bg-white shadow-md rounded-lg p-4">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-gray-100 text-left text-gray-600">
-              <tr>
-                {[
-                  ...(autoSr ? ["Sr No"] : []),
-                  "In Time",
-                  "Out Time",
-                  ...fields.map((f) => f.label),
-                ].map((h) => (
-                  <th key={h} className="p-2 whitespace-nowrap">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.Id} className="border-b border-gray-100">
-                  {autoSr && (
-                    <td className="p-2 font-semibold">{r.SrNo ?? "—"}</td>
-                  )}
-                  <td className="p-2 whitespace-nowrap">
-                    {formatISODateString(r.InTime)}
-                  </td>
-                  <td className="p-2 whitespace-nowrap">
-                    {r.OutTime ? formatISODateString(r.OutTime) : "Inside"}
-                  </td>
-                  {fields.map((f) => (
-                    <td key={f.key} className="p-2 whitespace-nowrap">
-                      {cell(r, f)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!rows.length && (
-            <p className="text-center text-gray-500 py-6">No records found.</p>
-          )}
-        </div>
+        <VehicleGroupList
+          rows={rows}
+          fields={fields}
+          type={type}
+          autoSr={autoSr}
+          cell={cell}
+          empty="No records found."
+        />
         <div className="flex items-center justify-between mt-3 text-sm text-gray-600">
           <span>{total} records</span>
           <div className="flex items-center gap-3">
