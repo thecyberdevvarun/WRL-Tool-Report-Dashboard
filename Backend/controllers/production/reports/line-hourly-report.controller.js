@@ -271,20 +271,13 @@ export const getFinalFGLinePerformanceHourlyReport = tryCatch(
 
     const query = `
     WITH Psno AS (
-      SELECT
-        DocNo,
-        Material,
-        Serial,
-        VSerial,
-        Alias
+      SELECT DocNo, Material, Serial, VSerial, Alias
       FROM MaterialBarcode
-      WHERE
-        PrintStatus = 1
-        AND Status <> 99
-        AND Type NOT IN (200)
+      WHERE PrintStatus = 1 AND Status <> 99 AND Type NOT IN (200)
     ),
     ProductionData AS (
       SELECT
+        CONVERT(CHAR(13), b.ActivityOn, 120) AS HourStart,
         CASE
           WHEN b.Remark = 12501 THEN 'Freezer'
           WHEN b.Remark = 12305 THEN 'Chocolate'
@@ -292,26 +285,20 @@ export const getFinalFGLinePerformanceHourlyReport = tryCatch(
           WHEN b.Remark = 12304 THEN 'SUS'
         END AS LineName
       FROM Psno
-      INNER JOIN ProcessActivity b
-        ON b.PSNo = Psno.DocNo
-      INNER JOIN WorkCenter c
-        ON b.StationCode = c.StationCode
-      INNER JOIN Users us
-        ON us.UserCode = b.Operator
-      INNER JOIN Material m
-        ON m.MatCode = Psno.Material
+      INNER JOIN ProcessActivity b ON b.PSNo = Psno.DocNo
+      INNER JOIN WorkCenter c      ON b.StationCode = c.StationCode
+      INNER JOIN Users us          ON us.UserCode = b.Operator
+      INNER JOIN Material m        ON m.MatCode = Psno.Material
       WHERE
         b.ActivityType = 5
         AND b.Remark IN (12501, 12305, 12605, 12304)
         AND c.StationCode IN (1220010, 1230017)
         AND b.ActivityOn BETWEEN @StartTime AND @EndTime
     )
-    SELECT
-      LineName,
-      COUNT(*) AS TotalCount
+    SELECT LineName, HourStart, COUNT(*) AS TotalCount
     FROM ProductionData
     WHERE LineName IS NOT NULL
-    GROUP BY LineName
+    GROUP BY LineName, HourStart
     ORDER BY
       CASE LineName
         WHEN 'Freezer' THEN 1
@@ -319,7 +306,8 @@ export const getFinalFGLinePerformanceHourlyReport = tryCatch(
         WHEN 'Visi Cooler' THEN 3
         WHEN 'SUS' THEN 4
         ELSE 5
-      END;
+      END,
+      HourStart;
   `;
 
     const result = await runTimeQuery(query, StartTime, EndTime);
@@ -578,20 +566,13 @@ export const getFinalLoadingLinePerformanceHourlyReport = tryCatch(
 
     const query = `
     WITH Psno AS (
-      SELECT
-        DocNo,
-        Material,
-        Serial,
-        VSerial,
-        Alias
+      SELECT DocNo, Material, Serial, VSerial, Alias
       FROM MaterialBarcode
-      WHERE
-        PrintStatus = 1
-        AND Status <> 99
-        AND Type NOT IN (200)
+      WHERE PrintStatus = 1 AND Status <> 99 AND Type NOT IN (200)
     ),
     ProductionData AS (
       SELECT
+        CONVERT(CHAR(13), b.ActivityOn, 120) AS HourStart,
         CASE
           WHEN b.Remark = 12501 THEN 'Freezer'
           WHEN b.Remark = 12305 THEN 'Chocolate'
@@ -599,26 +580,20 @@ export const getFinalLoadingLinePerformanceHourlyReport = tryCatch(
           WHEN b.Remark = 12304 THEN 'SUS'
         END AS LineName
       FROM Psno
-      INNER JOIN ProcessActivity b
-        ON b.PSNo = Psno.DocNo
-      INNER JOIN WorkCenter c
-        ON b.StationCode = c.StationCode
-      INNER JOIN Users us
-        ON us.UserCode = b.Operator
-      INNER JOIN Material m
-        ON m.MatCode = Psno.Material
+      INNER JOIN ProcessActivity b ON b.PSNo = Psno.DocNo
+      INNER JOIN WorkCenter c      ON b.StationCode = c.StationCode
+      INNER JOIN Users us          ON us.UserCode = b.Operator
+      INNER JOIN Material m        ON m.MatCode = Psno.Material
       WHERE
         b.ActivityType = 5
         AND b.Remark IN (12501, 12305, 12605, 12304)
         AND c.StationCode IN (1230013, 1220005)
         AND b.ActivityOn BETWEEN @StartTime AND @EndTime
     )
-    SELECT
-      LineName,
-      COUNT(*) AS TotalCount
+    SELECT LineName, HourStart, COUNT(*) AS TotalCount
     FROM ProductionData
     WHERE LineName IS NOT NULL
-    GROUP BY LineName
+    GROUP BY LineName, HourStart
     ORDER BY
       CASE LineName
         WHEN 'Freezer' THEN 1
@@ -626,7 +601,8 @@ export const getFinalLoadingLinePerformanceHourlyReport = tryCatch(
         WHEN 'Visi Cooler' THEN 3
         WHEN 'SUS' THEN 4
         ELSE 5
-      END;
+      END,
+      HourStart;
   `;
 
     const result = await runTimeQuery(query, StartTime, EndTime);
@@ -1005,81 +981,41 @@ export const getPostFoamingLinePerformanceHourlyReport = tryCatch(
 
     const query = `
     WITH Psno AS (
-      SELECT
-        DocNo,
-        Material,
-        Serial,
-        VSerial,
-        Alias,
-        Type
+      SELECT DocNo, Material, Serial, VSerial, Alias, Type
       FROM MaterialBarcode
-      WHERE
-        PrintStatus = 1
-        AND Status <> 99
-        AND Type NOT IN (200)
+      WHERE PrintStatus = 1 AND Status <> 99 AND Type NOT IN (200)
     ),
     ProductionData AS (
       SELECT
+        CONVERT(CHAR(13), b.ActivityOn, 120) AS HourStart,
         CASE
-          -- Freezer: Post Foaming Group A and Group B
-          WHEN b.StationCode IN (1220003, 1220004)
-            THEN 'Freezer'
-
-          -- Freezer: FOW Post Foaming
-          WHEN b.StationCode = 1230007
-            AND b.Remark = 12201
-            THEN 'Freezer'
-
-          -- Other Post Foaming categories
+          WHEN b.StationCode IN (1220003, 1220004) THEN 'Freezer'
+          WHEN b.StationCode = 1230007 AND b.Remark = 12201 THEN 'Freezer'
           WHEN b.Remark = 12305 THEN 'Chocolate'
           WHEN b.Remark = 12605 THEN 'Visi Cooler'
           WHEN b.Remark = 12304 THEN 'SUS'
         END AS LineName
-
       FROM Psno
-      INNER JOIN ProcessActivity b
-        ON b.PSNo = Psno.DocNo
-      INNER JOIN WorkCenter c
-        ON b.StationCode = c.StationCode
-      INNER JOIN Users us
-        ON us.UserCode = b.Operator
-      INNER JOIN Material m
-        ON m.MatCode = Psno.Material
-
+      INNER JOIN ProcessActivity b ON b.PSNo = Psno.DocNo
+      INNER JOIN WorkCenter c      ON b.StationCode = c.StationCode
+      INNER JOIN Users us          ON us.UserCode = b.Operator
+      INNER JOIN Material m        ON m.MatCode = Psno.Material
       WHERE
         b.ActivityOn BETWEEN @StartTime AND @EndTime
         AND (
-          -- Freezer Group A + Group B
-          (
-            b.StationCode IN (1220003, 1220004)
-            AND b.ActivityType = 5
-          )
-
-          OR
-
-          -- FOW Post Foaming
-          (
-            b.StationCode = 1230007
-            AND b.Remark = 12201
-          )
-
-          OR
-
-          -- Chocolate, Visi Cooler and SUS
-          (
+          (b.StationCode IN (1220003, 1220004) AND b.ActivityType = 5)
+          OR (b.StationCode = 1230007 AND b.Remark = 12201)
+          OR (
             b.ActivityType = 5
             AND b.StationCode IN (1230007, 1230012)
             AND b.Remark IN (12305, 12605, 12304)
           )
         )
     )
-
-    SELECT
-      LineName,
-      COUNT(*) AS TotalCount
+    SELECT LineName, HourStart, COUNT(*) AS TotalCount
     FROM ProductionData
     WHERE LineName IS NOT NULL
-    GROUP BY LineName
+    GROUP BY LineName, HourStart
     ORDER BY
       CASE LineName
         WHEN 'Freezer' THEN 1
@@ -1087,7 +1023,8 @@ export const getPostFoamingLinePerformanceHourlyReport = tryCatch(
         WHEN 'Visi Cooler' THEN 3
         WHEN 'SUS' THEN 4
         ELSE 5
-      END;
+      END,
+      HourStart;
   `;
 
     const result = await runTimeQuery(query, StartTime, EndTime);
@@ -1099,7 +1036,6 @@ export const getPostFoamingLinePerformanceHourlyReport = tryCatch(
     });
   },
 );
-
 // -----------------------------------------------------------------------------
 //  FOAMING STAGE
 // -----------------------------------------------------------------------------
@@ -1227,40 +1163,28 @@ export const getFoamingLinePerformanceHourlyReport = tryCatch(
 
     const query = `
     WITH Psno AS (
-      SELECT
-        DocNo,
-        Material,
-        Serial,
-        VSerial,
-        Alias
+      SELECT DocNo, Material, Serial, VSerial, Alias
       FROM MaterialBarcode
-      WHERE
-        PrintStatus = 1
-        AND Status <> 99
-        AND Type NOT IN (200)
+      WHERE PrintStatus = 1 AND Status <> 99 AND Type NOT IN (200)
     ),
     ProductionData AS (
       SELECT
+        CONVERT(CHAR(13), b.ActivityOn, 120) AS HourStart,
         'Freezer' AS LineName
       FROM Psno
-      INNER JOIN ProcessActivity b
-        ON b.PSNo = Psno.DocNo
-      INNER JOIN WorkCenter c
-        ON b.StationCode = c.StationCode
-      INNER JOIN Users us
-        ON us.UserCode = b.Operator
-      INNER JOIN Material m
-        ON m.MatCode = Psno.Material
+      INNER JOIN ProcessActivity b ON b.PSNo = Psno.DocNo
+      INNER JOIN WorkCenter c      ON b.StationCode = c.StationCode
+      INNER JOIN Users us          ON us.UserCode = b.Operator
+      INNER JOIN Material m        ON m.MatCode = Psno.Material
       WHERE
         b.ActivityType = 5
         AND b.StationCode IN (1220001, 1220002)
         AND b.ActivityOn BETWEEN @StartTime AND @EndTime
     )
-    SELECT
-      LineName,
-      COUNT(*) AS TotalCount
+    SELECT LineName, HourStart, COUNT(*) AS TotalCount
     FROM ProductionData
-    GROUP BY LineName;
+    GROUP BY LineName, HourStart
+    ORDER BY HourStart;
   `;
 
     const result = await runTimeQuery(query, StartTime, EndTime);

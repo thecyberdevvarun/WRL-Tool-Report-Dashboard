@@ -22,6 +22,32 @@ const LINE_HEADERS = [
 const achievedColor = (p) =>
   p >= 100 ? "#16a34a" : p >= 80 ? "#d97706" : "#dc2626";
 
+// ─── Styles ───────────────────────────────────────────────────────────────────
+
+const th = {
+  padding: "10px 12px",
+  color: "#94a3b8",
+  fontWeight: 700,
+  borderBottom: "1px solid #f1f5f9",
+};
+
+const td = {
+  padding: "10px 12px",
+  textAlign: "center",
+  fontFamily: "monospace",
+  fontWeight: 700,
+};
+
+const tf = {
+  ...td,
+  position: "sticky",
+  bottom: 0,
+  background: "#dbeafe", // light blue highlight
+  borderTop: "2px solid #3b82f6", // blue line above Total
+  color: "#1e3a8a", // dark blue text
+  fontWeight: 800,
+};
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
@@ -42,6 +68,23 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
     };
   };
 
+  // Only lines that ran are counted in Target and Actual UPH
+  const totals = data.reduce(
+    (acc, row) => {
+      const m = getRowMetrics(row);
+      if (m.activeHours > 0) {
+        acc.targetUPH += m.targetUPH;
+        acc.actualUPH += m.actualUPH;
+      }
+      return acc;
+    },
+    { targetUPH: 0, actualUPH: 0 },
+  );
+  const totalAchieved =
+    totals.targetUPH > 0
+      ? Math.round((totals.actualUPH / totals.targetUPH) * 100)
+      : 0;
+
   const exportCSV = () => {
     if (!data.length) return;
 
@@ -60,23 +103,17 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
             `${m.achieved}%`,
           ];
         }),
+        [
+          "Total",
+          total,
+          "",
+          totals.targetUPH,
+          totals.actualUPH,
+          `${totalAchieved}%`,
+        ],
       ],
       `${title.replace(/\s+/g, "_")}_${Date.now()}.csv`,
     );
-  };
-
-  const th = {
-    padding: "10px 12px",
-    color: "#94a3b8",
-    fontWeight: 700,
-    borderBottom: "1px solid #f1f5f9",
-  };
-
-  const td = {
-    padding: "10px 12px",
-    textAlign: "center",
-    fontFamily: "monospace",
-    fontWeight: 700,
   };
 
   return (
@@ -104,33 +141,14 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
           borderBottom: "1px solid #f1f5f9",
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {Icon && <Icon size={13} color="#64748b" />}
-
-          <span
-            style={{
-              fontSize: 19,
-              fontWeight: 700,
-              color: "#475569",
-            }}
-          >
+          <span style={{ fontSize: 19, fontWeight: 700, color: "#475569" }}>
             {title}
           </span>
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span
             style={{
               fontFamily: "monospace",
@@ -161,23 +179,18 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
         </div>
       </div>
 
-      {/* Main Section - Full Width Table */}
+      {/* Table */}
       {data.length > 0 ? (
         <div
           style={{
             flex: 1,
             minHeight: 0,
             width: "100%",
-            overflowY: "auto",
-            overflowX: "auto",
+            overflow: "auto",
           }}
         >
           <table
-            style={{
-              width: "100%",
-              fontSize: 17,
-              borderCollapse: "collapse",
-            }}
+            style={{ width: "100%", fontSize: 17, borderCollapse: "collapse" }}
           >
             <thead>
               <tr
@@ -191,10 +204,7 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
                 {LINE_HEADERS.map((h, i) => (
                   <th
                     key={h}
-                    style={{
-                      ...th,
-                      textAlign: i >= 2 ? "center" : "left",
-                    }}
+                    style={{ ...th, textAlign: i === 0 ? "left" : "center" }}
                   >
                     {h}
                   </th>
@@ -209,53 +219,42 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
                 return (
                   <tr
                     key={row.category}
-                    style={{
-                      borderBottom: "1px solid #f8fafc",
-                    }}
+                    style={{ borderBottom: "1px solid #f8fafc" }}
                   >
-                    <td
-                      style={{
-                        padding: "10px 12px",
-                        color: "#475569",
-                      }}
-                    >
+                    <td style={{ padding: "10px 12px", color: "#475569" }}>
                       {row.category}
                     </td>
-
                     <td style={{ ...td, color: "#1e293b" }}>
                       {m.count.toLocaleString()}
                     </td>
-
                     <td
                       style={{ ...td, color: "#64748b" }}
-                      title={
-                        row.ScheduleConfigured
-                          ? "Time passed in this line's shifts, minus its breaks"
-                          : "No shifts/breaks set for this line (Production › Line Shift & Breaks) — using full elapsed time"
-                      }
+                      title="Shift time minus 45 min per shift"
                     >
                       {m.activeHours}
-                      {!row.ScheduleConfigured && (
-                        <span style={{ color: "#f59e0b", marginLeft: 2 }}>*</span>
-                      )}
                     </td>
-
                     <td style={{ ...td, color: "#64748b" }}>{m.targetUPH}</td>
-
                     <td style={{ ...td, color: "#0f766e" }}>{m.actualUPH}</td>
-
-                    <td
-                      style={{
-                        ...td,
-                        color: achievedColor(m.achieved),
-                      }}
-                    >
+                    <td style={{ ...td, color: achievedColor(m.achieved) }}>
                       {m.achieved}%
                     </td>
                   </tr>
                 );
               })}
             </tbody>
+
+            <tfoot>
+              <tr>
+                <td style={{ ...tf, textAlign: "left" }}>Total</td>
+                <td style={tf}>{total.toLocaleString()}</td>
+                <td style={tf}>—</td>
+                <td style={tf}>{totals.targetUPH}</td>
+                <td style={{ ...tf, color: "#0f766e" }}>{totals.actualUPH}</td>
+                <td style={{ ...tf, color: achievedColor(totalAchieved) }}>
+                  {totalAchieved}%
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       ) : (
@@ -271,13 +270,7 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
           }}
         >
           <FiBarChart2 size={26} />
-
-          <span
-            style={{
-              fontSize: 12,
-              color: "#94a3b8",
-            }}
-          >
+          <span style={{ fontSize: 12, color: "#94a3b8" }}>
             No data — select a range and query
           </span>
         </div>
