@@ -68,11 +68,12 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
     };
   };
 
-  // Only lines that ran are counted in Target and Actual UPH
+  // Only lines that produced are counted in Target and Actual UPH. An idle
+  // line still has available hours, so check its count, not its hours.
   const totals = data.reduce(
     (acc, row) => {
       const m = getRowMetrics(row);
-      if (m.activeHours > 0) {
+      if (m.count > 0) {
         acc.targetUPH += m.targetUPH;
         acc.actualUPH += m.actualUPH;
       }
@@ -229,9 +230,16 @@ const LinePerformanceWidget = ({ title, data = [], icon: Icon }) => {
                     </td>
                     <td
                       style={{ ...td, color: "#64748b" }}
-                      title="Shift time minus 45 min per shift"
+                      title={
+                        row.ScheduleConfigured
+                          ? "Time passed in this line's shifts, minus its breaks"
+                          : "No shifts/breaks set for this line in this stage (Production › Line Shift & Breaks) — using full elapsed time"
+                      }
                     >
                       {m.activeHours}
+                      {!row.ScheduleConfigured && (
+                        <span style={{ color: "#f59e0b", marginLeft: 2 }}>*</span>
+                      )}
                     </td>
                     <td style={{ ...td, color: "#64748b" }}>{m.targetUPH}</td>
                     <td style={{ ...td, color: "#0f766e" }}>{m.actualUPH}</td>
