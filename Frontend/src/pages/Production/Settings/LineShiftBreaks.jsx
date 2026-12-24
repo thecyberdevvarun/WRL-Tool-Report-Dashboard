@@ -1,7 +1,7 @@
 /**
  * LineShiftBreaks.jsx — Production › Settings › Line Shift & Breaks.
  *
- * Per-line shift and break timings for the assembly lines (Freezer,
+ * Per-stage, per-line shift and break timings for the assembly lines (Freezer,
  * Chocolate, Visi Cooler, SUS). Separate from the IoT Shift Master: each
  * line runs its own shifts and has its own lunch/dinner/tea breaks. The
  * Line Hourly Report uses these to compute UPH against the time actually
@@ -20,19 +20,31 @@ import {
   X,
   Loader2,
   Timer,
+  Factory,
+  Truck,
+  Wind,
+  Settings,
 } from "lucide-react";
 import { baseURL } from "../../../assets/assets.js";
 import {
-  PRODUCTION_LINES,
+  SCHEDULE_STAGES,
   minutesPerDay,
   windowMins,
 } from "../../../utils/lineSchedule.js";
 
 const API = `${baseURL}prod/line-schedule`;
 
+const STAGE_ICONS = {
+  final_line: Factory,
+  final_loading: Truck,
+  post_Foaming: Wind,
+  Foaming: Settings,
+};
+
 const fmtMins = (m) => {
   const h = Math.floor(m / 60);
   const mm = m % 60;
+  if (!h) return `${mm}m`;
   return mm ? `${h}h ${mm}m` : `${h}h`;
 };
 
@@ -236,6 +248,10 @@ const LineShiftBreaks = () => {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
+  const [stage, setStage] = useState(SCHEDULE_STAGES[0].value);
+  const { label: stageLabel, lines } = SCHEDULE_STAGES.find(
+    (s) => s.value === stage,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -253,18 +269,19 @@ const LineShiftBreaks = () => {
   }, [load]);
 
   const byLine = useMemo(() => {
-    const map = Object.fromEntries(PRODUCTION_LINES.map((l) => [l, []]));
-    for (const e of entries) (map[e.lineName] ||= []).push(e);
+    const map = {};
+    for (const e of entries)
+      if (e.stage === stage) (map[e.lineName] ||= []).push(e);
     for (const l of Object.keys(map))
       map[l].sort((a, b) => a.startTime.localeCompare(b.startTime));
     return map;
-  }, [entries]);
+  }, [entries, stage]);
 
   const onCreate = async (lineName, entryType, f) => {
     setBusyId(`new-${lineName}-${entryType}`);
     try {
-      await axios.post(API, { lineName, entryType, ...f, status: true });
-      toast.success(`${entryType} added to ${lineName}.`);
+      await axios.post(API, { stage, lineName, entryType, ...f, status: true });
+      toast.success(`${entryType} added to ${lineName} (${stageLabel}).`);
       await load();
       return true;
     } catch (err) {
@@ -279,6 +296,7 @@ const LineShiftBreaks = () => {
     setBusyId(entry.id);
     try {
       await axios.put(`${API}/${entry.id}`, {
+        stage: entry.stage,
         lineName: entry.lineName,
         entryType: entry.entryType,
         name: entry.name,
@@ -298,7 +316,7 @@ const LineShiftBreaks = () => {
   };
 
   const onDelete = async (entry) => {
-    if (!window.confirm(`Delete ${entry.entryType.toLowerCase()} "${entry.name}" from ${entry.lineName}?`))
+    if (!window.confirm(`Delete ${entry.entryType.toLowerCase()} "${entry.name}" from ${entry.lineName} (${stageLabel})?`))
       return;
     setBusyId(entry.id);
     try {
@@ -319,9 +337,28 @@ const LineShiftBreaks = () => {
           Line Shift &amp; Breaks
         </h1>
         <p className="text-[11px] text-slate-400">
-          Shift and break timings for each production line. The Line Hourly
-          Report uses them to calculate UPH from the time actually available.
+          Shift and break timings for each production line, set separately for
+          each stage. The Line Hourly Report uses them to calculate UPH from the time actually available.
         </p>
+        <div className="mt-2.5 flex w-fit gap-1 bg-slate-100 rounded-xl p-1">
+          {SCHEDULE_STAGES.map(({ value, label }) => {
+            const Icon = STAGE_ICONS[value];
+            return (
+              <button
+                key={value}
+                onClick={() => setStage(value)}
+                aria-pressed={stage === value}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  stage === value
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-500 hover:text-slate-700 hover:bg-white/70"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
@@ -331,11 +368,11 @@ const LineShiftBreaks = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {PRODUCTION_LINES.map((line) => {
+            {lines.map((line) => {
               const lineEntries = byLine[line] || [];
               const perDay = minutesPerDay(lineEntries);
               return (
-                <div key={line} className="bg-white rounded-xl border border-slate-200 shadow-sm">
+                <div key={`${stage}-${line}`} className="bg-white rounded-xl border border-slate-200 shadow-sm">
                   <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100">
                     <span className="text-sm font-bold text-slate-700">{line}</span>
                     <span

@@ -53,7 +53,6 @@ const mapLinePerformance = (data = []) => {
     return {
       category: line,
       TotalCount,
-      HourStarts: matchedItems.map((i) => i.HourStart).filter(Boolean),
     };
   });
 };
@@ -62,28 +61,26 @@ const mapLinePerformance = (data = []) => {
 // UPH = count / hours actually available on that line: the time that has
 // passed in the queried range (capped at "now", so a range ending in the
 // future only counts elapsed time), inside the line's shifts, minus the
-// line's breaks — all from Production › Settings › Line Shift & Breaks.
+// line's breaks in the stage being viewed — all from Production › Settings › Line Shift & Breaks.
 const parseLocal = (s) => (s ? new Date(s.replace(" ", "T")).getTime() : NaN);
 
-// Hours in which the line produced, minus breaks, clipped to the range and "now"
-const computeRunHours = (hourStarts, startStr, endStr, entries) => {
-  const from = parseLocal(startStr);
-  const to = Math.min(parseLocal(endStr), Date.now());
-  const breaks = entries.filter((e) => e.entryType === "Break");
-
-  const mins = hourStarts.reduce((sum, h) => {
-    const hourStart = parseLocal(`${h}:00`);
-    return (
-      sum +
-      availableMinutes(
-        Math.max(hourStart, from),
-        Math.min(hourStart + 3_600_000, to),
-        breaks,
-      )
+const computeLineHours = (startStr, endStr, entries = [], stage) => {
+  const a = parseLocal(startStr);
+  const b = Math.min(parseLocal(endStr), Date.now());
+  const out = {};
+  for (const line of PRODUCTION_LINES) {
+    const lineEntries = entries.filter(
+      (e) => e.stage === stage && e.lineName === line,
     );
-  }, 0);
-
-  return mins / 60;
+    out[line] = {
+      hours:
+        Number.isFinite(a) && Number.isFinite(b)
+          ? availableMinutes(a, b, lineEntries) / 60
+          : 0,
+      configured: lineEntries.some((e) => e.status !== false && e.status !== 0),
+    };
+  }
+  return out;
 };
 
 // -- Constants ------------------------------------------------------------------
@@ -527,40 +524,18 @@ const LineHourlyReport = () => {
 
   // Hours available per line in the queried range: time passed (up to the
   // moment of the fetch) inside the line's shifts, minus its breaks.
-  const lineHours = useMemo(() => {
-    const rows =
-      {
-        final_line: apiData.finalLinePerformance,
-        final_loading: apiData.finalLoadingLinePerformance,
-        post_Foaming: apiData.postLinePerformance,
-        Foaming: apiData.foamLinePerformance,
-      }[lineType] || [];
-
-    return Object.fromEntries(
-      rows.map((r) => {
-        const entries = lineSchedule.filter((e) => e.lineName === r.category);
-        return [
-          r.category,
-          {
-            hours: computeRunHours(
-              r.HourStarts || [],
-              appliedParams.StartTime,
-              appliedParams.EndTime,
-              entries,
-            ),
-            configured: entries.some(
-              (e) =>
-                e.entryType === "Break" &&
-                e.status !== false &&
-                e.status !== 0,
-            ),
-          },
-        ];
-      }),
-    );
-    // lastFetched re-evaluates "now" on every refresh
+  const lineHours = useMemo(
+    () =>
+      computeLineHours(
+        appliedParams.StartTime,
+        appliedParams.EndTime,
+        lineSchedule,
+        lineType,
+      ),
+    // lastFetched re-evaluates "now" on every (auto-)refresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiData, lineType, appliedParams, lineSchedule, lastFetched]);
+    [appliedParams, lineSchedule, lineType, lastFetched],
+  );
 
   // Header average: the longest available time among lines that produced
   // in this stage (lines run in parallel, so their hours don't add up).

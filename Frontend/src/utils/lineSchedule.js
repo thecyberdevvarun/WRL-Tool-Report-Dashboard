@@ -1,9 +1,18 @@
 // Production line shift & break schedule helpers (Production › Line Shift &
 // Breaks). Each entry is a clock window on one line:
-//   { lineName, entryType: "Shift" | "Break", name, startTime, endTime, status }
+//   { stage, lineName, entryType: "Shift" | "Break", name, startTime, endTime, status }
 // An endTime <= startTime means the window crosses midnight.
 
 export const PRODUCTION_LINES = ["Freezer", "Chocolate", "Visi Cooler", "SUS"];
+
+// Stages of the Line Hourly Report (keys match its tabs) and the lines that
+// run in each. Foaming only covers the Freezer stations.
+export const SCHEDULE_STAGES = [
+  { value: "final_line", label: "Final", lines: PRODUCTION_LINES },
+  { value: "final_loading", label: "Loading", lines: PRODUCTION_LINES },
+  { value: "post_Foaming", label: "Post Foaming", lines: PRODUCTION_LINES },
+  { value: "Foaming", label: "Foaming", lines: ["Freezer"] },
+];
 
 export const hhmmToMins = (hhmm) => {
   if (!hhmm) return null;

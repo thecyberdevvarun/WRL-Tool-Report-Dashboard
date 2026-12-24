@@ -1278,5 +1278,29 @@ export const runMigrations = async (pool3) => {
     END
   `);
 
+  // ── ProductionLineSchedule.Stage: timings are kept per stage (same keys as
+  //    the Line Hourly Report tabs). Rows from before this column applied to
+  //    every stage, so they are copied to each one (Foaming runs Freezer only).
+  //    One transaction, so the copy can neither be skipped nor run twice.
+  await pool3.request().query(`
+    IF COL_LENGTH('ProductionLineSchedule', 'Stage') IS NULL
+    BEGIN
+      SET XACT_ABORT ON;
+      BEGIN TRANSACTION;
+      ALTER TABLE ProductionLineSchedule
+        ADD Stage NVARCHAR(20) NOT NULL
+        CONSTRAINT DF_ProductionLineSchedule_Stage DEFAULT 'final_line';
+      EXEC('
+        INSERT INTO ProductionLineSchedule (Stage, LineName, EntryType, Name, StartTime, EndTime, Status, UpdatedBy, UpdatedAt)
+        SELECT v.Stage, p.LineName, p.EntryType, p.Name, p.StartTime, p.EndTime, p.Status, p.UpdatedBy, p.UpdatedAt
+        FROM ProductionLineSchedule p
+        CROSS JOIN (VALUES (''final_loading''), (''post_Foaming''), (''Foaming'')) v(Stage)
+        WHERE v.Stage <> ''Foaming'' OR p.LineName = ''Freezer''
+      ');
+      COMMIT TRANSACTION;
+      PRINT 'Migration: Added Stage to ProductionLineSchedule';
+    END
+  `);
+
   console.log("Migrations completed.");
 };
