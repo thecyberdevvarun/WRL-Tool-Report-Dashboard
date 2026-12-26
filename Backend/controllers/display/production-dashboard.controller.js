@@ -5,9 +5,9 @@ import { tryCatch } from "../../utils/try-catch.js";
 import { AppError } from "../../utils/app-error.js";
 import { convertToIST } from "../../utils/convert-to-ist.js";
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  DB POOL  (one shared pool for the whole process instead of one per request)
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 let poolPromise = null;
 
 const getPool = () => {
@@ -31,9 +31,9 @@ const getPool = () => {
 
 const withPool = async (callback) => callback(await getPool());
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  SMALL HELPERS
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const safeInt = (val, fallback = null) => {
   if (val === undefined || val === null || val === "") return fallback;
   const n = Number(val);
@@ -58,9 +58,9 @@ const parseId = (value) => {
   return id;
 };
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  CONFIG COLUMN METADATA  (single source of truth for CRUD, import and Excel)
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const GROUPS = [
   {
     label: "General",
@@ -148,7 +148,7 @@ const COL_LABELS = {
 // Only these columns can be changed through the Excel file (everything else is edited in Display Manager)
 const EXCEL_EDITABLE = new Set(["LineMonthlyProduction1"]);
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  EXCEL TEMPLATE
 //  Export builds a PROTECTED workbook: every column is locked except the plan
 //  column (EXCEL_EDITABLE). Everything else is managed in Display Manager.
@@ -160,12 +160,12 @@ const EXCEL_EDITABLE = new Set(["LineMonthlyProduction1"]);
 //    Row 3  group headers (merged)
 //    Row 4  column headers          <- filter row, data starts right below
 //    Row 5+ one row per configuration
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const GROUP_ROW = 3;
 const HEADER_ROW = 4;
 const FIRST_DATA_ROW = 5;
 
-// ── palette ──────────────────────────────────────────────────────────────────
+// -- palette ------------------------------------------------------------------
 const FONT = "Arial";
 const NAVY = "0F172A";
 const SLATE = "334155";
@@ -183,7 +183,7 @@ const INPUT_HEAD_FILL = "FDE68A";
 const INPUT_HEAD_INK = "92400E";
 const INPUT_HEAD_EDGE = "D97706";
 
-// ── content shown in the Instructions sheet / input prompts ─────────────────
+// -- content shown in the Instructions sheet / input prompts -----------------
 const DOCS = {
   Id: "System key. Rows are matched to configurations by this number — never change it.",
   DashboardName: "Unique name of the dashboard. Also becomes the page URL.",
@@ -243,7 +243,7 @@ const COL_WIDTHS = {
   ShowLoss: 13,
 };
 
-// ── column model ─────────────────────────────────────────────────────────────
+// -- column model -------------------------------------------------------------
 const GROUP_OF = {};
 for (const g of GROUPS) for (const f of g.fields) GROUP_OF[f] = g;
 
@@ -265,7 +265,7 @@ const typeOf = (key) =>
       ? "Number"
       : "Text";
 
-// ── style helpers ────────────────────────────────────────────────────────────
+// -- style helpers ------------------------------------------------------------
 const argb = (hex) => `FF${hex}`;
 const solid = (hex) => ({
   type: "pattern",
@@ -310,10 +310,10 @@ const lockSheet = (ws) =>
     autoFilter: true,
   });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  SHEET 1 — DashboardConfigs
-// ═════════════════════════════════════════════════════════════════════════════
-// Only the editable plan column gets an input rule (any number ≥ 0, formulas allowed)
+// -----------------------------------------------------------------------------
+// Only the editable plan column gets an input rule (any number = 0, formulas allowed)
 const validationFor = (key) => ({
   allowBlank: true,
   showInputMessage: true,
@@ -557,9 +557,9 @@ const buildConfigSheet = (wb, rows, exportedAt) => {
   return ws;
 };
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  SHEET 2 — Instructions
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const buildInstructionsSheet = (wb) => {
   const ins = wb.addWorksheet("Instructions", {
     properties: { tabColor: { argb: argb(GROUPS[0].hex) } },
@@ -597,7 +597,7 @@ const buildInstructionsSheet = (wb) => {
   paint(r, FIRST, LAST, KEY_FILL, {});
   c = ins.getCell(r, FIRST);
   c.value =
-    "Update the Monthly Prod column, save as .xlsx and upload from Display Manager → Upload Excel.";
+    "Update the Monthly Prod column, save as .xlsx and upload from Display Manager ? Upload Excel.";
   c.font = font({ hex: MUTED, size: 10 });
   c.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
   r++;
@@ -764,7 +764,7 @@ const buildInstructionsSheet = (wb) => {
         [3, COL_LABELS[key], font({ bold: true }), "left"],
         [
           4,
-          key === "Id" ? "Fixed" : editable ? "Excel ✎" : "Display Manager",
+          key === "Id" ? "Fixed" : editable ? "Excel ?" : "Display Manager",
           font({ hex: editable ? "B45309" : MUTED, bold: editable }),
           "center",
         ],
@@ -838,9 +838,9 @@ const buildConfigWorkbook = (rows = [], exportedAt = new Date()) => {
   return wb;
 };
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  CONFIG SQL + PARSING
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 
 // Only the columns the frontend uses (no IsActive / CreatedAt / UpdatedAt ...)
 const SELECT_CONFIG = `SELECT ${ALL_COLS.join(", ")} FROM dbo.DashboardConfig`;
@@ -912,9 +912,9 @@ const UPDATE_SQL = `
   ${SELECT_CONFIG} WHERE Id = @Id AND IsActive = 1;
 `;
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  EXPORT
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 export const exportDashboardConfigs = tryCatch(async (req, res) => {
   const rows = await withPool(async (pool) => {
     const result = await pool
@@ -936,12 +936,12 @@ export const exportDashboardConfigs = tryCatch(async (req, res) => {
   res.end();
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  IMPORT
 //  Excel is only a quick way to update the plan numbers: rows are matched to
 //  EXISTING configurations by ID and ONLY the EXCEL_EDITABLE columns are read.
-//  Names, stations, visibility, new / deleted configs → Display Manager.
-// ═════════════════════════════════════════════════════════════════════════════
+//  Names, stations, visibility, new / deleted configs ? Display Manager.
+// -----------------------------------------------------------------------------
 export const importDashboardConfigs = tryCatch(async (req, res) => {
   if (!req.file)
     throw new AppError("No file uploaded. Send a .xlsx file as 'file'.", 400);
@@ -1108,9 +1108,9 @@ export const importDashboardConfigs = tryCatch(async (req, res) => {
   });
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  DASHBOARD CONFIG CRUD
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 
 // GET /dashboard/configs
 export const getAllDashboardConfigs = tryCatch(async (req, res) => {
@@ -1171,9 +1171,9 @@ export const deleteDashboardConfig = tryCatch(async (req, res) => {
   res.status(200).json({ success: true, message: "Dashboard config deleted." });
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  SHIFT / REQUEST HELPERS
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const resolveShiftBounds = (shiftDate, shift) => {
   const base = new Date(shiftDate);
   const start = new Date(base);
@@ -1245,9 +1245,9 @@ const bindShift = (request, { configId, istStart, istEnd }) =>
     .input("shiftStart", sql.DateTime, istStart)
     .input("shiftEnd", sql.DateTime, istEnd);
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  SHARED SQL FRAGMENTS
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const PRODUCTIVE_FACTOR = 0.92; // share of elapsed shift time that is productive
 
 // "Now", clamped into the shift so past/future shifts don't produce odd numbers
@@ -1266,9 +1266,10 @@ const SQL_CONSUMED_PCT = `CAST(ROUND(
     / NULLIF(DATEDIFF(MINUTE, @shiftStart, @shiftEnd), 0), 2) AS DECIMAL(5,2))`;
 
 // CTE: count of finished units at a station inside [from, to)
+// FORCESEEK: without it SQL Server scans all 47M+ ProcessActivity rows on every TV refresh
 const activityCount = (name, from, to) => `${name} AS (
     SELECT COUNT(PSNo) AS Qty
-    FROM ProcessActivity
+    FROM ProcessActivity WITH (FORCESEEK)
     WHERE StationCode  = @stationCode
       AND ActivityType = 5
       AND Remark IN (SELECT value FROM STRING_SPLIT(@lineCode, ','))
@@ -1282,14 +1283,14 @@ const SQL_CFG_CTE = `cfg AS (
     WHERE Id = @configId AND IsActive = 1
   )`;
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  CURRENT STAGE  ->  GET /dashboard/current-stage-production-performance
 //
 //  ShiftTarget  = UPH x working hours
 //  LossUnits    = UPH target - units made in the CURRENT clock hour (never negative)
 //  Performance  = actual vs shift target, prorated to elapsed productive time
 //  Balance qty is calculated in the frontend (ShiftTarget - ActualQty).
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const PRODUCTION_QUERY = `
   WITH ${activityCount("ShiftActual", "@shiftStart", "@shiftEnd")},
   ${activityCount("MonthlyActual", "@monthStart", "@monthEnd")},
@@ -1300,7 +1301,7 @@ const PRODUCTION_QUERY = `
   HourActual AS (
     SELECT COUNT(pa.PSNo) AS Qty
     FROM HourBounds hb
-    LEFT JOIN ProcessActivity pa
+    LEFT JOIN ProcessActivity pa WITH (FORCESEEK)
       ON  pa.StationCode  = @stationCode
       AND pa.ActivityType = 5
       AND pa.Remark IN (SELECT value FROM STRING_SPLIT(@lineCode, ','))
@@ -1358,10 +1359,10 @@ export const getFGPackingData = tryCatch(async (req, res) => {
   ok(res, data);
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  HOURLY  ->  hours[{ HourNo, Actual }]
 //              summary{ ShiftPlan, TotalAchieved, Remaining, ConsumedTimePct }
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const HOURLY_FROM = `
   FROM MaterialBarcode mb
   JOIN ProcessActivity b ON b.PSNo        = mb.DocNo
@@ -1426,10 +1427,10 @@ export const getHourlyProductionData = tryCatch(async (req, res) => {
   ok(res, data);
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  QUALITY  ->  summary{ Plan, TotalAchieved, OkUnit, DefectUnit, ReworkDone, OkPct, DefectPct }
 //               defects[{ DefectName, DefectCount }]
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const QUALITY_SUMMARY_QUERY = `
   WITH ${SQL_CFG_CTE},
   ${activityCount("ShiftActual", "@shiftStart", "@shiftEnd")},
@@ -1500,11 +1501,11 @@ export const getQualityData = tryCatch(async (req, res) => {
   ok(res, data);
 });
 
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 //  LOSS  ->  stations[{ StationName, TotalStopCount }]
 //            summary{ Plan, Achieved, ConsumedTimePct }
 //  (Balance is calculated in the frontend: Plan - Achieved)
-// ═════════════════════════════════════════════════════════════════════════════
+// -----------------------------------------------------------------------------
 const LOSS_STATIONS_QUERY = `
   WITH EMG AS (
     SELECT

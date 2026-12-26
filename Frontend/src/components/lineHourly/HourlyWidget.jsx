@@ -88,7 +88,7 @@ const makeOptions = (maxVal, showLegend, fs = 9) => ({
   animation: { duration: 220 },
   plugins: {
     legend: {
-      display: showLegend,
+      display: false,
       position: "top",
       labels: {
         font: { size: fs, weight: "bold", family: "inherit" },
@@ -746,11 +746,8 @@ const HourlyWidget = ({
     tension: 0,
     order: 1,
   };
-  const showAvgLine = avgPerRow > 0;
-  const showLegend = datasets.length > 1 || showAvgLine;
-  const finalDatasets = showAvgLine
-    ? [...chartDatasets, avgDataset]
-    : chartDatasets;
+  const showLegend = false;
+  const finalDatasets = chartDatasets;
 
   const togglePanel = (id) => setActivePanel((p) => (p === id ? null : id));
 
@@ -990,22 +987,6 @@ const HourlyWidget = ({
                 {peakRow.TIMEHOUR}:00
               </span>
             )}
-            <span
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 2,
-                padding: "1px 6px",
-                borderRadius: 20,
-                background: "#f1f5f9",
-                border: "1px solid #e2e8f0",
-                color: "#64748b",
-                fontSize: 15,
-              }}
-            >
-              <FiTrendingUp size={8} />
-              {avgPerRow.toLocaleString()}/hr
-            </span>
           </div>
         </div>
       )}
@@ -1223,18 +1204,6 @@ const HourlyWidget = ({
                     {l}
                   </span>
                 ))}
-                <span style={{ display: "flex", alignItems: "center", gap: 3 }}>
-                  <span
-                    style={{
-                      width: 12,
-                      height: 2,
-                      background: AVG_COLOR,
-                      display: "inline-block",
-                      borderRadius: 1,
-                    }}
-                  />
-                  Avg
-                </span>
               </div>
               {[
                 ["bar", MdBarChart],
