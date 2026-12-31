@@ -39,7 +39,6 @@ const PASS_COLUMNS = `
   DeptHeadRemarks AS deptHeadRemarks,
   MobileBrand AS mobileBrand,
   MobileModel AS mobileModel,
-  MobileLast4 AS mobileLast4,
   PassCode AS passCode,
   BarcodeValue AS barcodeValue,
   CASE
@@ -169,7 +168,6 @@ export const registerMobilePass = tryCatch(async (req, res) => {
     deptHeadRemarks,
     mobileBrand,
     mobileModel,
-    mobileLast4,
     validFrom,
     validTo,
   } = req.body;
@@ -203,15 +201,6 @@ export const registerMobilePass = tryCatch(async (req, res) => {
   if (endDate && endDate < startDate) {
     throw new AppError(
       "Expiry date cannot be before the valid-from date.",
-      400,
-    );
-  }
-
-  const last4 = mobileLast4?.trim() || null;
-
-  if (last4 && !/^\d{4}$/.test(last4)) {
-    throw new AppError(
-      "Mobile last four digits must contain exactly four digits.",
       400,
     );
   }
@@ -276,7 +265,6 @@ export const registerMobilePass = tryCatch(async (req, res) => {
       )
       .input("mobileBrand", sql.NVarChar(100), mobileBrand?.trim() || null)
       .input("mobileModel", sql.NVarChar(150), mobileModel?.trim() || null)
-      .input("mobileLast4", sql.NVarChar(4), last4)
       .input("passCode", sql.NVarChar(50), passCode)
       .input("barcodeValue", sql.NVarChar(100), barcodeValue)
       .input("validFrom", sql.Date, startDate)
@@ -295,7 +283,6 @@ export const registerMobilePass = tryCatch(async (req, res) => {
           DeptHeadRemarks,
           MobileBrand,
           MobileModel,
-          MobileLast4,
           PassCode,
           BarcodeValue,
           Status,
@@ -326,7 +313,6 @@ export const registerMobilePass = tryCatch(async (req, res) => {
           @deptHeadRemarks,
           @mobileBrand,
           @mobileModel,
-          @mobileLast4,
           @passCode,
           @barcodeValue,
           'Active',

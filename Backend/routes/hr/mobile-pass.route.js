@@ -1,5 +1,5 @@
 import express from "express";
-import { authenticate } from "../middlewares/auth.js";
+import { authenticate } from "../../middlewares/auth.js";
 
 import {
   searchMobilePassUser,
@@ -7,7 +7,7 @@ import {
   registerMobilePass,
   getMobilePassById,
   revokeMobilePass,
-} from "../controllers/hr/mobilepass.controller.js";
+} from "../../controllers/hr/mobile-pass.controller.js";
 
 const router = express.Router();
 

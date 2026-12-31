@@ -14,7 +14,7 @@ import partProcessRoute from "./iot/part-process.route.js";
 import masterConfigRoute from "./iot/master-config.route.js";
 import visitorRoutes from "./visitor.route.js";
 import vehicleRoutes from "./vehicle.routes.js";
-import mobilepassRoute from "./hr/gate-pass.route.js";
+import mobilepassRoute from "./hr/mobile-pass.route.js";
 import gatepassRoute from "./hr/gate-pass.route.js";
 import attendanceRoute from "./hr/attendance.route.js";
 import complianceRoute from "./compliance.route.js";

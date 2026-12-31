@@ -240,7 +240,6 @@ function PassDetailsModal({ pass, onClose }) {
                 "Mobile",
                 [pass.mobileBrand, pass.mobileModel].filter(Boolean).join(" "),
               ],
-              ["Mobile Last 4", pass.mobileLast4],
               ["Valid From", dateText(pass.validFrom)],
               ["Valid To", dateText(pass.validTo)],
             ].map(([label, value]) => (
@@ -252,7 +251,7 @@ function PassDetailsModal({ pass, onClose }) {
                   {label}
                 </p>
 
-                <p className="mt-1 break-words text-sm font-medium text-slate-700">
+                <p className="mt-1 wrap-break-word text-sm font-medium text-slate-700">
                   {value || "—"}
                 </p>
               </div>
