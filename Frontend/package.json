@@ -25,6 +25,7 @@
     "lucide-react": "^1.8.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
+    "react-barcode": "^1.6.1",
     "react-chartjs-2": "^5.3.0",
     "react-dom": "^19.0.0",
     "react-hot-toast": "^2.5.2",

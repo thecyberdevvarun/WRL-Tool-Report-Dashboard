@@ -16,6 +16,7 @@ import {
   Mail,
   Droplets,
 } from "lucide-react";
+
 // Lazy loaded components
 
 // ---------> Display Module
@@ -44,7 +45,9 @@ const ConsolidatedReport = lazy(
   () =>
     import("../pages/Production/Reports/ConsolidatedReport/ConsolidatedReport"),
 );
-const NFCReport = lazy(() => import("../pages/Production/Reports/FreezerNFCReport"));
+const NFCReport = lazy(
+  () => import("../pages/Production/Reports/FreezerNFCReport"),
+);
 const SerialTrackingReport = lazy(
   () => import("../pages/Production/Reports/SerialTrackingReport"),
 );
@@ -197,35 +200,36 @@ import VehicleRegister from "../pages/VehicleManagement/VehicleRegister";
 import VehicleInOut from "../pages/VehicleManagement/VehicleInOut";
 import VehicleHistory from "../pages/VehicleManagement/VehicleHistory";
 
-// ---------> Employee Management Module
+// ---------> HR Module
+const MobilePassDashboard = lazy(
+  () => import("../pages/Hr/MobilePass/MobilePassDashboard"),
+);
+const RegisterMobilePass = lazy(
+  () => import("../pages/Hr/MobilePass/RegisterMobilePass"),
+);
 const Gatepassrequest = lazy(
-  () => import("../pages/EmployeeManagement/Gatepassrequest"),
+  () => import("../pages/Hr/GatePass/Gatepassrequest"),
 );
 const Gatepassdepthead = lazy(
-  () => import("../pages/EmployeeManagement/Gatepassdepthead"),
+  () => import("../pages/Hr/GatePass/Gatepassdepthead"),
 );
 const Gatepasshrapproval = lazy(
-  () => import("../pages/EmployeeManagement/Gatepasshrapproval"),
+  () => import("../pages/Hr/GatePass/Gatepasshrapproval"),
 );
 const Gatepasssecuritygate = lazy(
-  () => import("../pages/EmployeeManagement/Gatepasssecuritygate"),
+  () => import("../pages/Hr/GatePass/Gatepasssecuritygate"),
 );
 const Gatepassreports = lazy(
-  () => import("../pages/EmployeeManagement/Gatepassreports"),
+  () => import("../pages/Hr/GatePass/Gatepassreports"),
 );
 const Gatepassconfig = lazy(
-  () => import("../pages/EmployeeManagement/Gatepassconfig"),
+  () => import("../pages/Hr/GatePass/Gatepassconfig"),
 );
 
 const AttendanceRegister = lazy(
-  () => import("../pages/Forms/AttendanceRegister"),
+  () => import("../pages/Hr/Attendance/AttendanceRegister"),
 );
-const MyAttendance = lazy(() => import("../pages/Forms/MyAttendance"));
-const AttendanceDashboard = lazy(
-  () => import("../pages/Forms/AttendanceDashboard"),
-);
-const LeaveApplication = lazy(() => import("../pages/Forms/LeaveApplication"));
-const LeaveApproval = lazy(() => import("../pages/Forms/LeaveApproval"));
+const MyAttendance = lazy(() => import("../pages/Hr/Attendance/MyAttendance"));
 
 const Calibiration = lazy(() => import("../pages/Compliance/Calibration"));
 
@@ -321,7 +325,7 @@ export const ROLES = {
   VISI2_POST_QA: "visi-2 post qa", // 226002
   VISI_COMP_SCAN: "visi comp scan", // 226003
   PART_PROCESS_PLANING: "part process planing",
-  SUPPLY_CHAIN:"Supply Chain"
+  SUPPLY_CHAIN: "Supply Chain",
 };
 
 // ─── Route Configuration ──────────────────────────────────────────────────────
@@ -919,48 +923,70 @@ export const ROUTE_CONFIG = [
     icon: UserCheck,
     label: "HR",
     basePath: "/employee",
+
     subgroupConfig: [
-      { key: "gatepass", label: "Gatepass" },
+      { key: "mobilepass", label: "Mobile Pass" },
+      { key: "gatepass", label: "Gate Pass" },
       { key: "attendance", label: "Attendance" },
       { key: "gatepassConfig", label: "Gatepass Config" },
     ],
+
     items: [
+      // ── Mobile Pass ───────────────────────────────────────────────────────
+      {
+        path: "/employee/mobilepass",
+        label: "Mobile Pass Dashboard",
+        component: MobilePassDashboard,
+        group: "mobilepass",
+      },
+      {
+        path: "/employee/mobilepass/register",
+        label: "Register Mobile Pass",
+        component: RegisterMobilePass,
+        group: "mobilepass",
+      },
+
+      // ── Gatepass ──────────────────────────────────────────────────────────
       {
         path: "/employee/gatepass/request",
-        label: "GatePassRequest ",
+        label: "GatePass Request",
         component: Gatepassrequest,
         group: "gatepass",
       },
       {
         path: "/employee/gatepass/depthead",
-        label: "GatePassDeptHead",
+        label: "GatePass Dept Head",
         component: Gatepassdepthead,
         group: "gatepass",
       },
       {
         path: "/employee/gatepass/hr-approval",
-        label: "GatePassHRApproval",
+        label: "GatePass HR Approval",
         component: Gatepasshrapproval,
         group: "gatepass",
       },
       {
         path: "/employee/gatepass/security",
-        label: "GatePassSecurityGate",
+        label: "GatePass Security Gate",
         component: Gatepasssecuritygate,
         group: "gatepass",
       },
       {
         path: "/employee/gatepass/reports",
-        label: "GatePassReports",
+        label: "GatePass Reports",
         component: Gatepassreports,
         group: "gatepass",
       },
+
+      // ── Gatepass Configuration ───────────────────────────────────────────
       {
         path: "/employee/gatepass/config",
-        label: "GatePassConfig",
+        label: "GatePass Config",
         component: Gatepassconfig,
         group: "gatepassConfig",
       },
+
+      // ── Attendance ────────────────────────────────────────────────────────
       {
         path: "/employee/attendance/register",
         label: "Attendance Register",
@@ -971,24 +997,6 @@ export const ROUTE_CONFIG = [
         path: "/employee/attendance/my",
         label: "My Attendance",
         component: MyAttendance,
-        group: "attendance",
-      },
-      {
-        path: "/employee/attendance/dashboard",
-        label: "Attendance Dashboard",
-        component: AttendanceDashboard,
-        group: "attendance",
-      },
-      {
-        path: "/employee/attendance/leave-application",
-        label: "Leave Application",
-        component: LeaveApplication,
-        group: "attendance",
-      },
-      {
-        path: "/employee/attendance/leave-approval",
-        label: "Leave Approval",
-        component: LeaveApproval,
         group: "attendance",
       },
     ],

@@ -70,10 +70,10 @@ const NavBar = () => {
                 src={photoUrl}
                 alt={user.name}
                 onError={() => setPhotoFailed(true)}
-                className="w-10 h-10 md:w-12 md:h-12 rounded-full object-cover object-top bg-gray-100 flex-shrink-0"
+                className="w-10 h-10 md:w-12 md:h-12 rounded-full object-cover object-top bg-gray-100 shrink-0"
               />
             ) : (
-              <div className="w-10 h-10 md:w-12 md:h-12 bg-gray-700 rounded-full flex items-center justify-center text-lg md:text-xl font-bold text-white flex-shrink-0">
+              <div className="w-10 h-10 md:w-12 md:h-12 bg-gray-700 rounded-full flex items-center justify-center text-lg md:text-xl font-bold text-white shrink-0">
                 {user?.name?.charAt(0)?.toUpperCase() || "U"}
               </div>
             )}
@@ -100,10 +100,10 @@ const NavBar = () => {
                     src={photoUrl}
                     alt={user.name}
                     onError={() => setPhotoFailed(true)}
-                    className="w-14 h-14 rounded-full object-cover object-top bg-gray-100 flex-shrink-0"
+                    className="w-14 h-14 rounded-full object-cover object-top bg-gray-100 shrink-0"
                   />
                 ) : (
-                  <div className="w-14 h-14 bg-gray-700 rounded-full flex items-center justify-center text-xl font-bold text-white flex-shrink-0">
+                  <div className="w-14 h-14 bg-gray-700 rounded-full flex items-center justify-center text-xl font-bold text-white shrink-0">
                     {user?.name?.charAt(0)?.toUpperCase() || "U"}
                   </div>
                 )}
