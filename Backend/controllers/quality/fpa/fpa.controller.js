@@ -3,12 +3,11 @@ import { dbConfig1 } from "../../../config/db.config.js";
 import { tryCatch } from "../../../utils/try-catch.js";
 import { AppError } from "../../../utils/app-error.js";
 import { convertToIST } from "../../../utils/convert-to-ist.js";
+import { getProductionDay } from "../../../utils/production-day.js";
 
-// ─── Shared helper: today 08:00 → tomorrow 20:00 in IST ──────────────────────
+// ─── Shared helper: current production day (08:00 → 08:00) in IST ──────────────────────
 const getShiftWindow = () => {
-  const now = new Date();
-  const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0);
-  const endDate   = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 20, 0, 0);
+  const { start: startDate, end: endDate } = getProductionDay();
   return {
     istStart: convertToIST(startDate),
     istEnd:   convertToIST(endDate),

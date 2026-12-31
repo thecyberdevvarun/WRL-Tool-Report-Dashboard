@@ -28,6 +28,7 @@ import {
   Layers,
   Thermometer,
 } from "lucide-react";
+import { productionDayStart } from "../../../utils/dateUtils";
 
 ChartJS.register(
   BarElement,
@@ -379,7 +380,7 @@ const LineWiseReport = () => {
   const handleToday = () => {
     const now = new Date(),
       s = new Date(now);
-    s.setHours(8, 0, 0, 0);
+    s.setTime(productionDayStart().getTime());
     const p = { StartTime: formatDate(s), EndTime: formatDate(now) };
     paramsRef.current = p;
     runFetch(p, line);
@@ -387,7 +388,7 @@ const LineWiseReport = () => {
 
   const handleYesterday = () => {
     const e = new Date();
-    e.setHours(8, 0, 0, 0);
+    e.setTime(productionDayStart().getTime());
     const s = new Date(e);
     s.setDate(s.getDate() - 1);
     const p = { StartTime: formatDate(s), EndTime: formatDate(e) };

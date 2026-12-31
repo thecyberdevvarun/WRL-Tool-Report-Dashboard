@@ -160,6 +160,7 @@ const MachineConfig = () => {
   };
 
   const handleDelete = async (id) => {
+    if (!window.confirm("Delete this record? This cannot be undone.")) return;
     try {
       await deleteMachine(id).unwrap();
       toast.success("Deleted.");

@@ -12,6 +12,7 @@ import {
 import DateTimePicker from "../../../components/ui/DateTimePicker.jsx";
 import ExportButton from "../../../components/ui/ExportButton.jsx";
 import { baseURL } from "../../../assets/assets.js";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 // One row per FG unit whose production STARTED (first stage scan) in the
 // selected range — Foaming / Assembly / FG serials, current stage, FG
@@ -122,7 +123,7 @@ const SerialTrackingReport = () => {
   };
   const today8 = () => {
     const t = new Date();
-    t.setHours(8, 0, 0, 0);
+    t.setTime(productionDayStart().getTime());
     return t;
   };
   const handleYesterday = () => {
@@ -135,7 +136,7 @@ const SerialTrackingReport = () => {
   const handleMTD = () => {
     const now = new Date();
     runRange(
-      new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0),
+      productionMonthStart(),
       now,
       "mtd",
     );

@@ -187,7 +187,7 @@ export default function Calibration() {
       toast.success("Equipment Updated ✅");
       setShowUpdate(false);
       resetForm();
-      load();
+      loadAssets();
     } catch {
       toast.error("Update failed ❌");
     }

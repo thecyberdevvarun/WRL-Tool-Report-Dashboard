@@ -407,7 +407,7 @@ export const getReworkReport = tryCatch(async (req, res) => {
       CASE
         WHEN pr.CompletedOn IS NULL THEN NULL
         ELSE CONCAT(
-          DATEDIFF(DAY, pr.StartedOn, pr.CompletedOn), ':',
+          DATEDIFF(MINUTE, pr.StartedOn, pr.CompletedOn) / 1440, ':',
           FORMAT((DATEDIFF(MINUTE, pr.StartedOn, pr.CompletedOn) / 60) % 24, 'D2'), ':',
           FORMAT(DATEDIFF(MINUTE, pr.StartedOn, pr.CompletedOn) % 60, 'D2')
         )

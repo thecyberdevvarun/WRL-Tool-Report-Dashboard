@@ -191,7 +191,7 @@ export const usePartProcessOEE = () => {
   const [showCustom,  setShowCustom]  = useState(false);
 
   // selectedDate = calendar date of rangeStart (used for shift-filter & OEE scoping)
-  const selectedDate = rangeStart ? rangeStart.slice(0, 10) : todayStr();
+  const selectedDate = rangeStart ? new Date(rangeStart).toLocaleDateString("en-CA") : todayStr();
   const isToday = rangeMode === "today";
 
   const applyRange = useCallback((mode, start, end) => {

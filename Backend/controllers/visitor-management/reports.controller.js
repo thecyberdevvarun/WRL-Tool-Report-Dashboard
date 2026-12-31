@@ -54,18 +54,10 @@ export const fetchVisitors = tryCatch(async (req, res) => {
           vl.check_out_time,
 
           -- Duration HH:MM:SS
-          CONVERT(
-              VARCHAR(8),
-              DATEADD(
-                  SECOND,
-                  DATEDIFF(
-                    SECOND,
-                    vl.check_in_time,
-                    ISNULL(vl.check_out_time, GETDATE())
-                  ),
-                  0
-              ),
-              108
+          CONCAT(
+              FORMAT(DATEDIFF(SECOND, vl.check_in_time, ISNULL(vl.check_out_time, GETDATE())) / 3600, '00'), ':',
+              FORMAT(DATEDIFF(SECOND, vl.check_in_time, ISNULL(vl.check_out_time, GETDATE())) / 60 % 60, '00'), ':',
+              FORMAT(DATEDIFF(SECOND, vl.check_in_time, ISNULL(vl.check_out_time, GETDATE())) % 60, '00')
           ) AS visit_duration,
 
           vp_count.total_passes AS no_of_visit,
@@ -138,18 +130,10 @@ export const searchByCompany = tryCatch(async (req, res) => {
           vl.check_out_time,
 
           -- Duration HH:MM:SS
-          CONVERT(
-              VARCHAR(8),
-              DATEADD(
-                  SECOND,
-                  DATEDIFF(
-                    SECOND,
-                    vl.check_in_time,
-                    ISNULL(vl.check_out_time, GETDATE())
-                  ),
-                  0
-              ),
-              108
+          CONCAT(
+              FORMAT(DATEDIFF(SECOND, vl.check_in_time, ISNULL(vl.check_out_time, GETDATE())) / 3600, '00'), ':',
+              FORMAT(DATEDIFF(SECOND, vl.check_in_time, ISNULL(vl.check_out_time, GETDATE())) / 60 % 60, '00'), ':',
+              FORMAT(DATEDIFF(SECOND, vl.check_in_time, ISNULL(vl.check_out_time, GETDATE())) % 60, '00')
           ) AS visit_duration,
 
           vp_count.total_passes AS no_of_visit,

@@ -12,7 +12,7 @@ import ExportButton from "../../components/ui/ExportButton";
 // print. Numbers come from GET /audit-report/fg-cycle-time.
 
 const TABS = ["By Model", "By Date & Shift", "By Line", "Station to Station"];
-const iso = (d) => d.toISOString().slice(0, 10);
+const iso = (d) => d.toLocaleDateString("en-CA");
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
 const n0 = (v) => (v == null ? "—" : Number(v).toLocaleString("en-IN"));
 

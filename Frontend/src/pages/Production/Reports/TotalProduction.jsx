@@ -17,6 +17,7 @@ import {
   Download,
   Filter,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 // ── Spinner ────────────────────────────────────────────────────────────────────
 const Spinner = ({ cls = "w-4 h-4" }) => (
@@ -214,7 +215,7 @@ const TotalProduction = () => {
   const fetchYesterday = () => {
     const now = new Date(),
       today8 = new Date(now);
-    today8.setHours(8, 0, 0, 0);
+    today8.setTime(productionDayStart().getTime());
     const yday8 = new Date(today8);
     yday8.setDate(today8.getDate() - 1);
     applyQuickFilter(
@@ -227,7 +228,7 @@ const TotalProduction = () => {
   const fetchToday = () => {
     const now = new Date(),
       today8 = new Date(now);
-    today8.setHours(8, 0, 0, 0);
+    today8.setTime(productionDayStart().getTime());
     applyQuickFilter(
       "today-total-production",
       fmt(today8),
@@ -237,7 +238,7 @@ const TotalProduction = () => {
   };
   const fetchMTD = () => {
     const now = new Date(),
-      startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+      startOfMonth = productionMonthStart();
     applyQuickFilter(
       "month-total-production",
       fmt(startOfMonth),

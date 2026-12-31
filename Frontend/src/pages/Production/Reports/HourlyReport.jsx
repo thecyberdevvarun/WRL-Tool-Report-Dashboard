@@ -36,6 +36,7 @@ import {
   PackageOpen,
   Factory,
 } from "lucide-react";
+import { productionDayStart } from "../../../utils/dateUtils";
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -100,8 +101,8 @@ const formatDate = (date) =>
 const getShiftRange = (offsetDays = 0) => {
   const now = new Date();
   const start = new Date(now);
-  start.setDate(now.getDate() + offsetDays);
-  start.setHours(8, 0, 0, 0);
+  start.setTime(productionDayStart(now).getTime());
+  start.setDate(start.getDate() + offsetDays);
   const end = offsetDays === 0 ? now : new Date(start);
   if (offsetDays !== 0) {
     end.setDate(start.getDate() + 1);

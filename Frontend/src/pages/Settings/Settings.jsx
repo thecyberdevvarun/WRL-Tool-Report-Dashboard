@@ -568,7 +568,7 @@ export default function Settings() {
                           return (
                             <label
                               key={item.path}
-                              className={`flex items-start gap-3 p-3 rounded-xl cursor-pointer border-2 transition-all duration-150 ${
+                              className={`relative flex items-start gap-3 p-3 rounded-xl cursor-pointer border-2 transition-all duration-150 ${
                                 hidden
                                   ? "bg-amber-50 border-amber-300"
                                   : checked
@@ -714,7 +714,7 @@ export default function Settings() {
                               return (
                                 <label
                                   key={item.path}
-                                  className={`flex items-start gap-3 p-3 rounded-xl cursor-pointer border-2 transition-all duration-150 ${
+                                  className={`relative flex items-start gap-3 p-3 rounded-xl cursor-pointer border-2 transition-all duration-150 ${
                                     checked
                                       ? "bg-purple-50 border-purple-200"
                                       : "bg-slate-50 border-transparent hover:border-gray-200 hover:bg-white"

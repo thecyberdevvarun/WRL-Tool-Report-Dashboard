@@ -27,6 +27,7 @@ import {
   Wind,
   CalendarRange,
 } from "lucide-react";
+import { productionDayStart } from "../../../utils/dateUtils";
 
 // -- Utilities ------------------------------------------------------------------
 const normaliseDateTime = (dt) => (dt ? dt.replace("T", " ") : "");
@@ -402,7 +403,7 @@ const LineHourlyReport = () => {
   const handleToday = () => {
     const now = new Date();
     const s = new Date(now);
-    s.setHours(8, 0, 0, 0);
+    s.setTime(productionDayStart().getTime());
     const p = { StartTime: formatDate(s), EndTime: formatDate(now) };
     paramsRef.current = p;
     runFetch(p, lineType);
@@ -410,7 +411,7 @@ const LineHourlyReport = () => {
 
   const handleYesterday = () => {
     const e = new Date();
-    e.setHours(8, 0, 0, 0);
+    e.setTime(productionDayStart().getTime());
     const s = new Date(e);
     s.setDate(s.getDate() - 1);
     const p = { StartTime: formatDate(s), EndTime: formatDate(e) };

@@ -12,7 +12,7 @@ import ExportButton from "../../components/ui/ExportButton";
 // failures, audit time and trends. Numbers come from GET /audit-report/mis.
 
 const TABS = ["Model Summary", "Failure Analysis", "Checkpoints", "Model × Checkpoint", "Audit Time", "Trends", "Coverage Gaps"];
-const iso = (d) => d.toISOString().slice(0, 10);
+const iso = (d) => d.toLocaleDateString("en-CA");
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
 const fmt = (v, dg = 0) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dg, minimumFractionDigits: dg }));
 const n0 = (v) => fmt(v);

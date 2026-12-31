@@ -26,6 +26,7 @@ import {
   tdIndex,
   tdDate,
 } from "../../../components/ui/OverviewReportUI";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 const pad = (n) => (n < 10 ? "0" + n : n);
@@ -176,7 +177,7 @@ const UnloadingStatus = () => {
   const handleYesterday = () => {
     const now = new Date();
     const t8 = new Date(now);
-    t8.setHours(8, 0, 0, 0);
+    t8.setTime(productionDayStart().getTime());
     const y8 = new Date(t8);
     y8.setDate(t8.getDate() - 1);
     fetchData(fmt(y8), fmt(t8), setYdayLoading);
@@ -185,13 +186,13 @@ const UnloadingStatus = () => {
   const handleToday = () => {
     const now = new Date();
     const t8 = new Date(now);
-    t8.setHours(8, 0, 0, 0);
+    t8.setTime(productionDayStart().getTime());
     fetchData(fmt(t8), fmt(now), setTodayLoading);
   };
 
   const handleMTD = () => {
     const now = new Date();
-    const s = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+    const s = productionMonthStart();
     fetchData(fmt(s), fmt(now), setMonthLoading);
   };
 

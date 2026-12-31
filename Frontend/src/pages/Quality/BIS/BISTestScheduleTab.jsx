@@ -80,7 +80,7 @@ const LastTestDateCell = ({ item, onEditDate }) => {
 
   return (
     <div className="flex items-center gap-1">
-      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} max={new Date().toISOString().slice(0, 10)}
+      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} max={new Date().toLocaleDateString("en-CA")}
         className="border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 bg-white outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all" />
       <button type="button" onClick={handleSave} disabled={saving || !date} className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 disabled:opacity-40 transition-all" title="Save">
         <Save className="w-3.5 h-3.5" />
@@ -127,7 +127,7 @@ const BaselineMergedRow = ({ modelName, materialCode, missingTypes, onSave }) =>
               type="date"
               value={dates[type] || ""}
               onChange={(e) => setDate(type, e.target.value)}
-              max={new Date().toISOString().slice(0, 10)}
+              max={new Date().toLocaleDateString("en-CA")}
               className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-700 bg-white outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all"
             />
           ) : (

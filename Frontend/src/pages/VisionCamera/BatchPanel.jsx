@@ -40,7 +40,7 @@ const PERIODS = [
   { value: "custom", label: "Custom Range" },
 ];
 
-const todayStr = () => new Date().toISOString().split("T")[0];
+const todayStr = () => new Date().toLocaleDateString("en-CA");
 const fmtDateTime = (iso) => (iso ? iso.replace("T", " ").replace("Z", "").slice(0, 19) : "—");
 const fmtDateOnly = (iso) => (iso ? iso.slice(0, 10) : "");
 

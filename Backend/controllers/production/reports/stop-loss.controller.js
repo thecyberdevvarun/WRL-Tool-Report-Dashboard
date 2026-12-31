@@ -54,12 +54,12 @@ function buildCTE(station) {
     ),
     BREAKS AS (
       SELECT
-        SB.Name,
         CAST(DATEADD(DAY, N.number, CAST(@fromDate AS DATE)) AS DATETIME)
           + CAST(SB.StartTime AS DATETIME) AS BreakStart,
         CAST(DATEADD(DAY, N.number, CAST(@fromDate AS DATE)) AS DATETIME)
           + CAST(SB.EndTime   AS DATETIME) AS BreakEnd
-      FROM ShiftBreaks SB
+      -- ShiftBreaks repeats the same break once per shift/line row: count it once
+      FROM (SELECT DISTINCT StartTime, EndTime FROM ShiftBreaks) SB
       CROSS JOIN (
         SELECT number FROM master..spt_values
         WHERE type = 'P' AND number BETWEEN 0 AND DATEDIFF(DAY, @fromDate, @toDate)
@@ -97,7 +97,7 @@ function buildCTE(station) {
 const SUMMARY_SELECT = `
   SELECT
     StationName AS [Station_Name],
-    CONVERT(VARCHAR, DATEADD(SECOND, SUM(NetSeconds), 0), 108) AS [Total_Stop_Time],
+    CONCAT(FORMAT(SUM(NetSeconds) / 3600, '00'), ':', FORMAT(SUM(NetSeconds) / 60 % 60, '00'), ':', FORMAT(SUM(NetSeconds) % 60, '00')) AS [Total_Stop_Time],
     SUM(NetSeconds) AS [Total_Seconds],
     COUNT(*)        AS [Total_Stop_Count]
   FROM CALC
@@ -114,7 +114,7 @@ const DETAIL_SELECT = `
     CONVERT(VARCHAR(8), EmgOn,  108)                      AS [Stop_Time],
     CONVERT(VARCHAR(8), EmgOff, 108)                      AS [Start_Time],
     NetSeconds                                            AS [Duration_Seconds],
-    CONVERT(VARCHAR, DATEADD(SECOND, NetSeconds, 0), 108) AS [Duration]
+    CONCAT(FORMAT(NetSeconds / 3600, '00'), ':', FORMAT(NetSeconds / 60 % 60, '00'), ':', FORMAT(NetSeconds % 60, '00')) AS [Duration]
   FROM CALC
   WHERE NetSeconds > 0
   ORDER BY EmgOn DESC;

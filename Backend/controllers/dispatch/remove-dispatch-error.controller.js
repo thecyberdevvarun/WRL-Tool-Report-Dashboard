@@ -2,6 +2,7 @@ import sql from "mssql";
 import { dbConfig2 } from "../../config/db.config.js";
 import { tryCatch } from "../../utils/try-catch.js";
 import { AppError } from "../../utils/app-error.js";
+import { actorOf } from "../../utils/request-actor.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPER: fetch serials for a given sessionId from all 3 tables
@@ -115,11 +116,8 @@ export const fetchDispatchErrorSerials = tryCatch(async (req, res) => {
 // Body: { deletedBy, sessionId } OR { deletedBy, serialNumbers: [] }
 // ─────────────────────────────────────────────────────────────────────────────
 export const removeDispatchErrorSerials = tryCatch(async (req, res) => {
-  const { deletedBy, sessionId, serialNumbers } = req.body;
-
-  if (!deletedBy || !deletedBy.trim()) {
-    throw new AppError("'deletedBy' is required.", 400);
-  }
+  const { sessionId, serialNumbers } = req.body;
+  const deletedBy = actorOf(req); // the logged-in user, never a name from the request
 
   if (
     !sessionId &&
@@ -156,11 +154,13 @@ export const removeDispatchErrorSerials = tryCatch(async (req, res) => {
 
     for (const serial of serialsToDelete) {
       const entry = { serial, deletedFrom: [], notFoundIn: [], errors: [] };
+      // One transaction per serial: delete and audit row are saved together or not at all
+      const tx = new sql.Transaction(pool);
+      await tx.begin();
 
+      try {
       for (const table of ["DispatchMaster", "tempDispatch"]) {
-        try {
-          const checkResult = await pool
-            .request()
+          const checkResult = await new sql.Request(tx)
             .input("serial", sql.NVarChar, serial)
             .query(
               `SELECT COUNT(*) AS cnt FROM ${table} WHERE FGSerialNo = @serial`,
@@ -169,8 +169,7 @@ export const removeDispatchErrorSerials = tryCatch(async (req, res) => {
           const exists = checkResult.recordset[0].cnt > 0;
 
           if (exists) {
-            await pool
-              .request()
+            await new sql.Request(tx)
               .input("serial", sql.NVarChar, serial)
               .query(`DELETE FROM ${table} WHERE FGSerialNo = @serial`);
 
@@ -178,15 +177,9 @@ export const removeDispatchErrorSerials = tryCatch(async (req, res) => {
           } else {
             entry.notFoundIn.push(table);
           }
-        } catch (err) {
-          entry.errors.push({ table, error: err.message });
-        }
       }
 
-      results.push(entry);
-
-      // STEP 3: AUDIT LOG
-      try {
+        // STEP 3: AUDIT LOG
         const deletedFromStr =
           entry.deletedFrom.length > 0 ? entry.deletedFrom.join(", ") : null;
         const notFoundInStr =
@@ -196,8 +189,7 @@ export const removeDispatchErrorSerials = tryCatch(async (req, res) => {
           ? entry.errors.map((e) => `${e.table}: ${e.error}`).join(" | ")
           : null;
 
-        await pool
-          .request()
+        await new sql.Request(tx)
           .input("deletedBy", sql.NVarChar, deletedBy.trim())
           .input("deletedAt", sql.DateTime, deletedAt)
           .input("inputType", sql.NVarChar, inputType)
@@ -212,9 +204,13 @@ export const removeDispatchErrorSerials = tryCatch(async (req, res) => {
             VALUES 
               (@deletedBy, @deletedAt, @inputType, @sessionId, @fgSerialNo, @deletedFrom, @notFoundIn, @hasError, @errorDetail)
           `);
-      } catch (logErr) {
-        entry.logError = `Audit log failed: ${logErr.message}`;
+        await tx.commit();
+      } catch (err) {
+        await tx.rollback().catch(() => {});
+        entry.deletedFrom = [];
+        entry.errors.push({ table: "transaction", error: err.message });
       }
+      results.push(entry);
     }
 
     // STEP 4: RESPONSE

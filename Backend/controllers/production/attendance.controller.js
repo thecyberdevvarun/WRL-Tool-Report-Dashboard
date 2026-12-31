@@ -83,7 +83,10 @@ SELECT
     END                                       AS AttendanceStatus,
     -- FIX: LateStatus is now returned so the frontend can show the 'L' badge
     CASE
-        WHEN CAST(CheckInOut.CheckInDateTime AS TIME) > '07:15:00'
+        -- Late = more than 15 min after the start of the person's own shift.
+        -- The +/-12 h wrap keeps night shifts right when the punch is after midnight.
+        WHEN CheckInOut.ShiftCode <> 0
+         AND (DATEDIFF(MINUTE, CAST(ShiftDetail.StartTime AS TIME), CAST(CheckInOut.CheckInDateTime AS TIME)) + 2160) % 1440 - 720 > 15
         THEN 'Late'
         ELSE 'On Time'
     END                                       AS LateStatus

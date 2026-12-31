@@ -22,6 +22,7 @@ import {
   tdMono,
   tdText,
 } from "../../../components/ui/OverviewReportUI";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 // ─── Report type config ─────────────────────────────────────────────────────
 // All three "detail" endpoints return the same shape (Hour Number / Time Hour /
@@ -172,7 +173,7 @@ const DispatchPerformanceReport = () => {
   const runQuickFilter = (type) => {
     const now = new Date();
     const today8 = new Date(now);
-    today8.setHours(8, 0, 0, 0);
+    today8.setTime(productionDayStart().getTime());
 
     let start, end, loaderFn;
     if (type === "yday") {
@@ -186,7 +187,7 @@ const DispatchPerformanceReport = () => {
       end = fmt(now);
       loaderFn = setTodayLoading;
     } else {
-      const som = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+      const som = productionMonthStart();
       start = fmt(som);
       end = fmt(now);
       loaderFn = setMonthLoading;

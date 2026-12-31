@@ -166,6 +166,7 @@ const QualityConfig = () => {
   };
 
   const handleDelete = async (id) => {
+    if (!window.confirm("Delete this record? This cannot be undone.")) return;
     try {
       await deleteQualityDefect(id).unwrap();
       toast.success("Deleted.");

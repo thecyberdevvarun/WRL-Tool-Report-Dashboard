@@ -65,7 +65,7 @@ const TABS = [
   ["allocation", "Machine Allocation"],
   ["history", "History"],
 ];
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => new Date().toLocaleDateString("en-CA");
 const fmtHrsMins = (mins) => {
   const m = Math.round(mins || 0);
   const h = Math.floor(m / 60);
@@ -413,6 +413,7 @@ const ShiftConfig = () => {
   };
 
   const handleDelete = async (id) => {
+    if (!window.confirm("Delete this record? This cannot be undone.")) return;
     try {
       await deleteShift(id).unwrap();
       toast.success("Shift deleted.");

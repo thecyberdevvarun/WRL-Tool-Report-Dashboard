@@ -177,7 +177,7 @@ export const downloadBisPdfFile = tryCatch(async (req, res) => {
   if (!srNo)      throw new AppError("Missing required field: SrNo.", 400);
   if (!filename)  throw new AppError("Missing required query param: filename.", 400);
 
-  const filePath = path.join(uploadDir, filename);
+  const filePath = path.join(uploadDir, path.basename(String(filename)));
 
   try {
     // 1. Physical file check first – cheap, no DB round-trip
@@ -202,7 +202,7 @@ export const downloadBisPdfFile = tryCatch(async (req, res) => {
     }
 
     // 3. Stream the file
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${path.basename(String(filename)).replace(/[^\w.\- ]/g, "_")}"`);
     res.setHeader("Content-Type", "application/pdf");
 
     const fileStream = fs.createReadStream(filePath);
@@ -229,7 +229,7 @@ export const deleteBisPdfFile = tryCatch(async (req, res) => {
   if (!srNo)     throw new AppError("Missing required field: SrNo.", 400);
   if (!filename) throw new AppError("Missing required query param: filename.", 400);
 
-  const filePath = path.join(uploadDir, filename);
+  const filePath = path.join(uploadDir, path.basename(String(filename)));
 
   try {
     // BUG (was): fs.unlinkSync() ran BEFORE the DB DELETE. If the DB

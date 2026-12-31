@@ -1,8 +1,10 @@
 import { Router } from "express";
+import { authenticate } from "../middlewares/auth.js";
 import * as vehicle from "../controllers/vehicle-management/vehicle.controller.js";
 
 // Mount like the visitor routes: app.use("/<api-prefix>/vehicle", router)
 const router = Router();
+router.use(authenticate);
 
 router.get("/report", vehicle.downloadReport);
 router.get("/overview", vehicle.getOverview);

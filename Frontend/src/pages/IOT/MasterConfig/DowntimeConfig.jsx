@@ -100,6 +100,7 @@ const DepartmentManagerModal = ({ onClose }) => {
   };
 
   const handleDelete = async (id) => {
+    if (!window.confirm("Delete this record? This cannot be undone.")) return;
     try {
       await deleteDepartment(id).unwrap();
       if (editId === id) resetForm();
@@ -237,6 +238,7 @@ const DowntimeConfig = () => {
   };
 
   const handleDelete = async (id) => {
+    if (!window.confirm("Delete this record? This cannot be undone.")) return;
     try {
       await deleteDowntimeReason(id).unwrap();
       toast.success("Deleted.");

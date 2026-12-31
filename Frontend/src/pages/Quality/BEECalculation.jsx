@@ -449,6 +449,7 @@ export default function BEECalculation() {
   };
 
   const deleteModel = async (name) => {
+    if (!window.confirm(`Delete model ${name}? This cannot be undone.`)) return;
     try {
       await axios.delete(`${baseURL}quality/bee/models/${name}`);
       setModels((prev) => prev.filter((m) => m.model !== name));

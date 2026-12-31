@@ -1,6 +1,7 @@
 import sql from "mssql";
 import { dbConfig3 } from "../../config/db.config.js";
 import { tryCatch } from "../../utils/try-catch.js";
+import { actorOf } from "../../utils/request-actor.js";
 import { AppError } from "../../utils/app-error.js";
 
 const getPool = async () => {
@@ -122,12 +123,11 @@ export const getAllLeaves = tryCatch(async (req, res) => {
 // PUT /manpower/leave/:id/approve
 export const approveLeave = tryCatch(async (req, res) => {
   const { id } = req.params;
-  const { approvedBy } = req.body;
 
   const pool   = await getPool();
   const result = await pool.request()
     .input("id",         sql.Int,          parseInt(id))
-    .input("approvedBy", sql.NVarChar(200), approvedBy || "Manager")
+    .input("approvedBy", sql.NVarChar(200), actorOf(req))
     .query(`
       UPDATE LeaveRequests
       SET Status = 'approved', ApprovedBy = @approvedBy, ApprovedAt = GETDATE()
@@ -144,7 +144,7 @@ export const approveLeave = tryCatch(async (req, res) => {
 // PUT /manpower/leave/:id/reject
 export const rejectLeave = tryCatch(async (req, res) => {
   const { id } = req.params;
-  const { rejectionReason, rejectedBy } = req.body;
+  const { rejectionReason } = req.body;
 
   if (!rejectionReason?.trim()) throw new AppError("Rejection reason is required", 400);
 
@@ -152,7 +152,7 @@ export const rejectLeave = tryCatch(async (req, res) => {
   const result = await pool.request()
     .input("id",              sql.Int,          parseInt(id))
     .input("rejectionReason", sql.NVarChar(sql.MAX), rejectionReason.trim())
-    .input("rejectedBy",      sql.NVarChar(200), rejectedBy || "Manager")
+    .input("rejectedBy",      sql.NVarChar(200), actorOf(req))
     .query(`
       UPDATE LeaveRequests
       SET Status = 'rejected', RejectionReason = @rejectionReason,

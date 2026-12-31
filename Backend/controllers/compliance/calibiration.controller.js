@@ -188,9 +188,13 @@ export const addAsset = tryCatch(async (req, res) => {
 
 // UPLOAD CALIBRATION REPORT
 export const uploadCalibrationReport = tryCatch(async (req, res) => {
+  if (!req.file) throw new AppError("Calibration report file is required.", 400);
   const assetId = parseInt(req.params.id);
   const filePath = `/uploads/calibration/${req.file.filename}`;
   const { performedByEmpId, agency, result } = req.body;
+  // The form has no calibration date yet: use it when sent, otherwise today
+  const calibratedOn = req.body.calibratedOn ? new Date(req.body.calibratedOn) : new Date();
+  if (Number.isNaN(calibratedOn.getTime())) throw new AppError("Invalid calibration date.", 400);
 
   if (!assetId || !result) {
     throw new AppError("Missing required field assetId and result.", 400);
@@ -209,16 +213,15 @@ export const uploadCalibrationReport = tryCatch(async (req, res) => {
       throw new AppError("Asset not found.", 404);
     }
 
-    const lastDate = asset.recordset[0].LastCalibrationDate;
-    const freq = asset.recordset[0].FrequencyMonths;
+    const freq = Number(asset.recordset[0].FrequencyMonths) || 12;
 
-    const nextDate = new Date(lastDate);
+    const nextDate = new Date(calibratedOn);
     nextDate.setMonth(nextDate.getMonth() + freq);
 
     await pool
       .request()
       .input("AssetID", assetId)
-      .input("CalibratedOn", lastDate)
+      .input("CalibratedOn", calibratedOn)
       .input("ValidTill", nextDate)
       .input("PerformedBy", performedByEmpId)
       .input("CalibrationAgency", agency)

@@ -49,7 +49,8 @@ import {
 const PRIORITIES = ["High", "Medium", "Low"];
 
 const today = new Date();
-const fmtDate = (d) => d.toISOString().split("T")[0];
+// Local (plant) date: toISOString gives yesterday before 05:30
+const fmtDate = (d) => d.toLocaleDateString("en-CA");
 const yesterday = new Date(today);
 yesterday.setDate(yesterday.getDate() - 1);
 const TODAY_STR = fmtDate(today);
@@ -955,6 +956,7 @@ const PlanningConfig = () => {
   };
 
   const handleDelete = async (id) => {
+    if (!window.confirm("Delete this record? This cannot be undone.")) return;
     try {
       await deletePlan(id).unwrap();
       toast.success("Deleted.");

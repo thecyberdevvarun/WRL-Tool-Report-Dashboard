@@ -6,13 +6,23 @@ import { AppError } from "../../../utils/app-error.js";
 // -- Shared connection pool (created once, reused per process) -----------------
 let _pool = null;
 
+let _connecting = null;
 const getPool = async () => {
   if (_pool) return _pool;
-  _pool = await new sql.ConnectionPool(dbConfig1).connect();
-  _pool.on("error", () => {
-    _pool = null; // force re-connect on next request
-  });
-  return _pool;
+  // Share one connect between requests that arrive together (cold start)
+  _connecting ??= new sql.ConnectionPool(dbConfig1)
+    .connect()
+    .then((pool) => {
+      pool.on("error", () => {
+        _pool = null; // force re-connect on next request
+      });
+      _pool = pool;
+      return pool;
+    })
+    .finally(() => {
+      _connecting = null;
+    });
+  return _connecting;
 };
 
 /**
@@ -1222,6 +1232,7 @@ const CATEGORY_MAP = {
   "3 DOOR UNDERCOUNTER REFRIGERATOR": "Under Counter",
   "2 DOOR UNDERCOUNTER REFRIGERATOR": "Under Counter",
   "1 DOOR UNDERCOUNTER REFRIGERATOR": "Under Counter",
+  "1  DOOR UNDERCOUNTER REFRIGERATOR": "Under Counter", // stored with two spaces in MaterialCategory
   "2 GLASS DOOR UNDERCOUNTER REFRIGERATOR": "Under Counter",
   "Storage Water Cooler": "SWC",
   Compact: "Compact",

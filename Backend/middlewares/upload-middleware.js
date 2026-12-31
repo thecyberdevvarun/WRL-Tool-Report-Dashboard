@@ -14,9 +14,11 @@ const createStorage = (folder) =>
       cb(null, path.resolve(UPLOADS_DIR, folder)),
 
     filename: (req, file, cb) => {
-      const ext = path.extname(file.originalname);
+      const rawExt = path.extname(file.originalname);
+      // Files are served publicly: never keep an extension a browser would run
+      const ext = /^\.(html?|xhtml|svg|xml|js|mjs)$/i.test(rawExt) ? ".bin" : rawExt.replace(/[^a-zA-Z0-9.]/g, "");
       const base = path
-        .basename(file.originalname, ext)
+        .basename(file.originalname, rawExt)
         .replace(/\s+/g, "_")
         .replace(/[^a-zA-Z0-9_-]/g, "");
 
@@ -25,7 +27,7 @@ const createStorage = (folder) =>
         if (!FGSerialNumber) {
           return cb(new Error("FGSerialNumber is required for defect images"));
         }
-        return cb(null, `${FGSerialNumber}-${Date.now()}${ext}`);
+        return cb(null, `${String(FGSerialNumber).replace(/[^a-zA-Z0-9_-]/g, "")}-${Date.now()}${ext}`);
       }
 
       const uid = Math.floor(100000 + Math.random() * 900000);

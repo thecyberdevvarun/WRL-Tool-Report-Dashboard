@@ -1,4 +1,21 @@
 /**
+ * Start of the running production day (08:00). Between midnight and 08:00 the
+ * night shift still belongs to the day that started yesterday.
+ */
+export const productionDayStart = (now = new Date()) => {
+  const start = new Date(now);
+  start.setHours(8, 0, 0, 0);
+  if (now < start) start.setDate(start.getDate() - 1);
+  return start;
+};
+
+/** 1st of the running production month, 08:00. */
+export const productionMonthStart = (now = new Date()) => {
+  const day = productionDayStart(now);
+  return new Date(day.getFullYear(), day.getMonth(), 1, 8, 0, 0);
+};
+
+/**
  * Get the current date and time in IST (Indian Standard Time)
  * Converts UTC to IST by adding 5 hours 30 minutes offset
  * @returns {string} Formatted IST date string — "YYYY-MM-DD HH:MM:SS"
@@ -103,6 +120,8 @@ export const getYesterdayRange = () => {
     0,
     0,
   );
+  // Before 08:00 the current production day started yesterday
+  if (now < today8AM) today8AM.setDate(today8AM.getDate() - 1);
   const yesterday8AM = new Date(today8AM);
   yesterday8AM.setDate(today8AM.getDate() - 1);
 
@@ -124,6 +143,7 @@ export const getYesterdayRange = () => {
 export const getMTDRange = () => {
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+  if (now < startOfMonth) startOfMonth.setMonth(startOfMonth.getMonth() - 1);
 
   return {
     startDate: startOfMonth.toISOString(),

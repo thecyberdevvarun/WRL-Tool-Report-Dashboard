@@ -389,16 +389,16 @@ router.get(
 );
 
 // -----------------> Barcode (Foaming)
-router.get("/foaming-barcode-summary", getFoamingBarcodeSummary);
-router.get("/export-foaming-barcode-summary", FoamingBarcodeSummaryExportData);
-router.get("/foaming-barcode-summary-summary", getFoamingBarcodeSummarySummary);
+router.get("/foaming-barcode-summary", authenticate, getFoamingBarcodeSummary);
+router.get("/export-foaming-barcode-summary", authenticate, FoamingBarcodeSummaryExportData);
+router.get("/foaming-barcode-summary-summary", authenticate, getFoamingBarcodeSummarySummary);
 
 // -----------------> Scrap Details
-router.get("/scrap-details", getScrapDetails);
-router.get("/export-scrap-details", getScrapDetailsExportData);
-router.get("/scrap-details-summary", getScrapDetailsSummary);
+router.get("/scrap-details", authenticate, getScrapDetails);
+router.get("/export-scrap-details", authenticate, getScrapDetailsExportData);
+router.get("/scrap-details-summary", authenticate, getScrapDetailsSummary);
 
 // -----------------> Model Trend
-router.get("/model-trend", fetchModelTrendReport);
+router.get("/model-trend", authenticate, fetchModelTrendReport);
 
 export default router;

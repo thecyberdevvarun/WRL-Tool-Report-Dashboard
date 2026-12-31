@@ -339,12 +339,13 @@ export const decideGatePass = tryCatch(async (req, res) => {
 export const emailAction = tryCatch(async (req, res) => {
   const { token, action } = req.params;
 
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const resultPage = ({ ok, title, message }) => res.send(`
     <html>
     <body style="font-family:Arial,Helvetica,sans-serif;background:#f4f6f9;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;">
       <div style="background:#fff;padding:40px;border-radius:10px;box-shadow:0 10px 25px rgba(0,0,0,0.1);text-align:center;max-width:440px;">
-        <h2 style="color:${ok ? "#16a34a" : "#dc2626"};margin-top:0;">${title}</h2>
-        <p style="color:#475569;font-size:14px;">${message}</p>
+        <h2 style="color:${ok ? "#16a34a" : "#dc2626"};margin-top:0;">${esc(title)}</h2>
+        <p style="color:#475569;font-size:14px;">${esc(message)}</p>
         <p style="color:#94a3b8;font-size:12px;margin-top:20px;">You may now close this window.</p>
       </div>
     </body>
