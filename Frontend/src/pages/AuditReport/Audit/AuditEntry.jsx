@@ -126,7 +126,8 @@ const STATUS_CONFIG = {
   },
 };
 
-const getCurrentDate = () => new Date().toISOString().split("T")[0];
+// Local (plant) date: toISOString gives yesterday before 05:30
+const getCurrentDate = () => new Date().toLocaleDateString("en-CA");
 
 const generateId = () =>
   `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;

@@ -187,7 +187,7 @@ export const nfcReportExportData = tryCatch(async (req, res) => {
         JOIN Material m 
           ON m.MatCode = Psno.Material
          AND m.Type = 100
-         AND m.Name LIKE '%KW%'
+         AND (m.Name LIKE '%KW%' OR m.Name LIKE '%HU')
 
         WHERE 
           b.ActivityType = 5

@@ -4,6 +4,7 @@ import { tryCatch } from "../../utils/try-catch.js";
 import { AppError } from "../../utils/app-error.js";
 import { sendVisitorPassMail } from "../../emailTemplates/visitor-management-system/visitorPass.template.js";
 import {convertToIST} from "../../utils/convert-to-ist.js";
+import { getProductionDay } from "../../utils/production-day.js";
 
 // Visitor Check-In
 export const visitorIn = tryCatch(async (req, res, next) => {
@@ -155,26 +156,7 @@ export const visitorOut = tryCatch(async (req, res, next) => {
 export const getVisitorLogs = tryCatch(async (_, res, next) => {
   const pool = await new sql.ConnectionPool(dbConfig3).connect();
 
-  const now = new Date();
-
-  // Today 08:00 → Tomorrow 20:00 (IST)
-  const startDate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    8,
-    0,
-    0,
-  );
-
-  const endDate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-    20,
-    0,
-    0,
-  );
+  const { start: startDate, end: endDate } = getProductionDay();
 
   const istStart = convertToIST(startDate)
   const istEnd = convertToIST(endDate)

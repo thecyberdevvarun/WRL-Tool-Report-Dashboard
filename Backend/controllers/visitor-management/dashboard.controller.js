@@ -2,6 +2,7 @@ import sql from "mssql";
 import { dbConfig3 } from "../../config/db.config.js";
 import { tryCatch } from "../../utils/try-catch.js";
 import {convertToIST} from "../../utils/convert-to-ist.js";
+import { getProductionDay } from "../../utils/production-day.js";
 
 // Get Dashboard Statistics (Visitors, Trends, Departments)
 export const getDashboardStats = tryCatch(async (req, res, next) => {
@@ -14,22 +15,7 @@ export const getDashboardStats = tryCatch(async (req, res, next) => {
     startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
     endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
   } else {
-    startDate = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      8,
-      0,
-      0,
-    );
-    endDate = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + 1,
-      20,
-      0,
-      0,
-    );
+    ({ start: startDate, end: endDate } = getProductionDay(now));
   }
 
   // Adjust for IST (+5:30)

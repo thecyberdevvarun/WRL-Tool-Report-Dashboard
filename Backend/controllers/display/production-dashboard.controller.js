@@ -1272,7 +1272,7 @@ const activityCount = (name, from, to) => `${name} AS (
     FROM ProcessActivity WITH (FORCESEEK)
     WHERE StationCode  = @stationCode
       AND ActivityType = 5
-      AND Remark IN (SELECT value FROM STRING_SPLIT(@lineCode, ','))
+      AND Remark IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@lineCode, ','))
       AND ActivityOn  >= ${from}
       AND ActivityOn  <  ${to}
   )`;
@@ -1304,7 +1304,7 @@ const PRODUCTION_QUERY = `
     LEFT JOIN ProcessActivity pa WITH (FORCESEEK)
       ON  pa.StationCode  = @stationCode
       AND pa.ActivityType = 5
-      AND pa.Remark IN (SELECT value FROM STRING_SPLIT(@lineCode, ','))
+      AND pa.Remark IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@lineCode, ','))
       AND pa.ActivityOn  >= hb.HourStart
       AND pa.ActivityOn  <  DATEADD(HOUR, 1, hb.HourStart)
   )
@@ -1371,7 +1371,7 @@ const HOURLY_FROM = `
     AND mb.Status     <> 99
     AND mb.Type       <> 200
     AND c.StationCode  = @stationCode
-    AND Remark IN (SELECT value FROM STRING_SPLIT(@lineCode, ','))
+    AND Remark IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@lineCode, ','))
     AND b.ActivityType = 5
     AND b.ActivityOn  >= @shiftStart
     AND b.ActivityOn  <  @shiftEnd`;
@@ -1399,6 +1399,22 @@ const HOURLY_SUMMARY_QUERY = `
   FROM cfg CROSS JOIN ShiftActual sa;
 `;
 
+// One entry per shift hour up to now, so an hour without output shows 0
+// instead of vanishing and shifting every later hour one label to the left.
+const HOUR_MS = 3_600_000;
+const fillShiftHours = (rows, istStart, istEnd) => {
+  const start = new Date(istStart).getTime();
+  const end = Math.min(new Date(istEnd).getTime(), convertToIST(new Date()).getTime());
+  const byHour = new Map(
+    rows.map((r) => [Math.floor((new Date(r.HourTime).getTime() - start) / HOUR_MS) + 1, r.Actual]),
+  );
+  const elapsed = Math.max(0, Math.ceil((end - start) / HOUR_MS));
+  return Array.from({ length: Math.max(elapsed, ...byHour.keys(), 0) }, (_, i) => ({
+    HourNo: i + 1,
+    Actual: byHour.get(i + 1) ?? 0,
+  }));
+};
+
 // GET /dashboard/hourly-production-performance
 export const getHourlyProductionData = tryCatch(async (req, res) => {
   const ctx = getShiftContext(req);
@@ -1416,10 +1432,7 @@ export const getHourlyProductionData = tryCatch(async (req, res) => {
     ]);
 
     return {
-      hours: hoursResult.recordset.map((row, i) => ({
-        HourNo: i + 1,
-        Actual: row.Actual,
-      })),
+      hours: fillShiftHours(hoursResult.recordset, ctx.istStart, ctx.istEnd),
       summary: summaryResult.recordset[0] || {},
     };
   });
@@ -1443,6 +1456,9 @@ const QUALITY_SUMMARY_QUERY = `
     INNER JOIN InspectionHeader ih ON it.InspectionLotNo = ih.InspectionLotNo
     LEFT  JOIN Status           s  ON ih.Status          = s.ID
     WHERE it.NextAction = 1
+      -- same process filter as the defect list; no codes configured = no filter
+      AND (NULLIF(LTRIM(@qualityProcessCode), '') IS NULL
+        OR ih.Process IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@qualityProcessCode, ',')))
       AND it.InspectedOn >= @shiftStart
       AND it.InspectedOn <  @shiftEnd
   )
@@ -1466,7 +1482,7 @@ const QUALITY_DEFECTS_QUERY = `
   INNER JOIN InspectionDefect  idf ON it.ID              = idf.ID
   INNER JOIN DefectCodeMaster  dc  ON idf.Defect         = dc.Code
   WHERE it.NextAction = 1
-    AND ih.Process IN (SELECT value FROM STRING_SPLIT(@qualityProcessCode, ','))
+    AND ih.Process IN (SELECT LTRIM(RTRIM(value)) FROM STRING_SPLIT(@qualityProcessCode, ','))
     AND it.InspectedOn >= @shiftStart
     AND it.InspectedOn <  @shiftEnd
     AND dc.Name IS NOT NULL
@@ -1485,6 +1501,11 @@ export const getQualityData = tryCatch(async (req, res) => {
       bindShift(pool.request(), ctx)
         .input("stationCode", sql.NVarChar(50), String(config.StationCode1))
         .input("lineCode", sql.NVarChar(50), String(config.LineCode ?? ""))
+        .input(
+          "qualityProcessCode",
+          sql.NVarChar(500),
+          config.QualityProcessCode,
+        )
         .query(QUALITY_SUMMARY_QUERY),
       bindShift(pool.request(), ctx)
         .input(
@@ -1526,7 +1547,7 @@ const LOSS_STATIONS_QUERY = `
     SELECT
       CAST(CAST(@shiftStart AS DATE) AS DATETIME) + CAST(StartTime AS DATETIME) AS BreakStart,
       CAST(CAST(@shiftStart AS DATE) AS DATETIME) + CAST(EndTime   AS DATETIME) AS BreakEnd
-    FROM ShiftBreaks
+    FROM (SELECT DISTINCT StartTime, EndTime FROM ShiftBreaks) SB -- the same break is stored once per shift/line
   ),
   NET AS (
     -- stop length minus any overlap with scheduled breaks

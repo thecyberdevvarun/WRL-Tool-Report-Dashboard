@@ -12,6 +12,7 @@ import {
   PackageOpen,
   X,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 // ── Spinner ────────────────────────────────────────────────────────────────────
 const Spinner = ({ cls = "w-4 h-4" }) => (
@@ -163,7 +164,7 @@ const NFCReport = () => {
   const fetchYesterdaynfcReportData = () => {
     const now = new Date();
     const today8AM = new Date(now);
-    today8AM.setHours(8, 0, 0, 0);
+    today8AM.setTime(productionDayStart().getTime());
     const yest8AM = new Date(today8AM);
     yest8AM.setDate(today8AM.getDate() - 1);
     quickFetch(
@@ -176,7 +177,7 @@ const NFCReport = () => {
   const fetchTodaynfcReportData = () => {
     const now = new Date();
     const today8AM = new Date(now);
-    today8AM.setHours(8, 0, 0, 0);
+    today8AM.setTime(productionDayStart().getTime());
     quickFetch(
       "prod/today-nfc-report",
       fmt(today8AM),
@@ -186,14 +187,7 @@ const NFCReport = () => {
   };
   const fetchMTDnfcReportData = () => {
     const now = new Date();
-    const startOfMonth = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      1,
-      8,
-      0,
-      0,
-    );
+    const startOfMonth = productionMonthStart();
     quickFetch(
       "prod/month-nfc-report",
       fmt(startOfMonth),

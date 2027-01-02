@@ -235,14 +235,15 @@ export const releaseCabinet = tryCatch(async (req, res) => {
 
           await new sql.Request(transaction)
             .input("FGNo", sql.VarChar, fgNo)
-            .input("UserCode", sql.Int, releaseUserCode)
+            .input("UserCode", sql.Int, req.user?.usercode ?? releaseUserCode)
             .input("Action", sql.VarChar, action)
             .input("ReleaseDateTime", sql.DateTime, currDate).query(`
               UPDATE DispatchHold
               SET [Action]         = @Action,
                   ReleasedUserCode = @UserCode,
                   ReleasedDateTime = @ReleaseDateTime
-              WHERE serial = @FGNo;
+              WHERE serial = @FGNo
+                AND ReleasedDateTime IS NULL; -- keep earlier hold/release history
 
               UPDATE MaterialBarcode
               SET Status = 1

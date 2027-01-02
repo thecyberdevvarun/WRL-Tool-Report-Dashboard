@@ -28,6 +28,7 @@ import {
   tdText,
   tdDate,
 } from "../../../components/ui/OverviewReportUI";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 const FGUnloadingReport = () => {
   const [loading, setLoading] = useState(false);
@@ -119,7 +120,7 @@ const FGUnloadingReport = () => {
   const runQuickFilter = async (type) => {
     const now = new Date();
     const today8 = new Date(now);
-    today8.setHours(8, 0, 0, 0);
+    today8.setTime(productionDayStart().getTime());
 
     let start, end;
     if (type === "yday") {
@@ -131,7 +132,7 @@ const FGUnloadingReport = () => {
       start = fmt(today8);
       end = fmt(now);
     } else {
-      const som = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+      const som = productionMonthStart();
       start = fmt(som);
       end = fmt(now);
     }

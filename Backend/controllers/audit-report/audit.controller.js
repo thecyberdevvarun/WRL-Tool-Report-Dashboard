@@ -875,7 +875,7 @@ export const approveAudit = tryCatch(async (req, res) => {
   }
 
   // Merge approver name + date into the Signatures JSON
-  const today = new Date().toISOString().split("T")[0];
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD, plant date
   const existingSignatures = safeJsonParse(currentAudit.Signatures, {});
   const updatedSignatures = {
     ...existingSignatures,

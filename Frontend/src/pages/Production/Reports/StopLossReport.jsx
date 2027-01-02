@@ -395,8 +395,9 @@ const StopLossReport = () => {
 
   const handleYesterday = () => {
     if (!hasLineAndLocation()) return;
-    const start = formatDate(at8AM(1));
-    const end = formatDate(at8AM(0));
+    const back = new Date() < at8AM(0) ? 1 : 0; // before 8 AM, yesterday ended yesterday 8 AM
+    const start = formatDate(at8AM(back + 1));
+    const end = formatDate(at8AM(back));
     setFromDate(start);
     setToDate(end);
     fetchReport(start, end);

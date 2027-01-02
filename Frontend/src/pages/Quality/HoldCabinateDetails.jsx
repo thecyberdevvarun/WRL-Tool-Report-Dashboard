@@ -32,6 +32,7 @@ import {
   CheckCircle2,
   XCircle,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../utils/dateUtils";
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
@@ -523,7 +524,7 @@ const HoldCabinateDetails = () => {
   const handleYesterday = () => {
     const now = new Date();
     const today8 = new Date(now);
-    today8.setHours(8, 0, 0, 0);
+    today8.setTime(productionDayStart().getTime());
     const yest8 = new Date(today8);
     yest8.setDate(today8.getDate() - 1);
     fetchData(formatDate(yest8), formatDate(today8));
@@ -532,13 +533,13 @@ const HoldCabinateDetails = () => {
   const handleToday = () => {
     const now = new Date();
     const today8 = new Date(now);
-    today8.setHours(8, 0, 0, 0);
+    today8.setTime(productionDayStart().getTime());
     fetchData(formatDate(today8), formatDate(now));
   };
 
   const handleMTD = () => {
     const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+    const start = productionMonthStart();
     fetchData(formatDate(start), formatDate(now));
   };
 

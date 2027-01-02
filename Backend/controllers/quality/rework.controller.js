@@ -32,6 +32,7 @@ const CATEGORY_REVERSE_MAP = {
   SUS: [
     "2 GLASS DOOR UNDERCOUNTER REFRIGERATOR",
     "1 DOOR UNDERCOUNTER REFRIGERATOR",
+    "1  DOOR UNDERCOUNTER REFRIGERATOR", // stored with two spaces in MaterialCategory
     "2 DOOR UNDERCOUNTER REFRIGERATOR",
     "3 DOOR UNDERCOUNTER REFRIGERATOR",
   ],
@@ -119,7 +120,7 @@ const REWORK_BASE_CTE = `
         CASE
             WHEN pr.CompletedOn IS NULL THEN NULL
             ELSE CONCAT(
-                DATEDIFF(DAY,    pr.StartedOn, pr.CompletedOn), ':',
+                DATEDIFF(MINUTE, pr.StartedOn, pr.CompletedOn) / 1440, ':',
                 FORMAT((DATEDIFF(MINUTE, pr.StartedOn, pr.CompletedOn) / 60) % 24, 'D2'), ':',
                 FORMAT( DATEDIFF(MINUTE, pr.StartedOn, pr.CompletedOn) % 60,        'D2')
             )

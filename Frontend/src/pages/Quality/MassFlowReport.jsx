@@ -52,6 +52,7 @@ import {
   Activity,
   Download,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../utils/dateUtils";
 
 ChartJS.register(
   CategoryScale,
@@ -1649,7 +1650,7 @@ const MassFlowReport = () => {
   const handleYesterdayQuery = () => {
     const now = new Date();
     const today8AM = new Date(now);
-    today8AM.setHours(8, 0, 0, 0);
+    today8AM.setTime(productionDayStart().getTime());
     const yesterday8AM = new Date(today8AM);
     yesterday8AM.setDate(today8AM.getDate() - 1);
     runQuery({
@@ -1662,7 +1663,7 @@ const MassFlowReport = () => {
   const handleTodayQuery = () => {
     const now = new Date();
     const today8AM = new Date(now);
-    today8AM.setHours(8, 0, 0, 0);
+    today8AM.setTime(productionDayStart().getTime());
     runQuery({
       startDate: formatDate(today8AM),
       endDate: formatDate(now),
@@ -1672,14 +1673,7 @@ const MassFlowReport = () => {
 
   const handleMTDQuery = () => {
     const now = new Date();
-    const startOfMonth = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      1,
-      8,
-      0,
-      0,
-    );
+    const startOfMonth = productionMonthStart();
     runQuery({
       startDate: formatDate(startOfMonth),
       endDate: formatDate(now),

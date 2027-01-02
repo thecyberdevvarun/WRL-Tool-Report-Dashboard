@@ -389,12 +389,9 @@ export const getGasChargingQuickFilter = tryCatch(async (req, res) => {
   const istStart = convertToIST(start);
   const istEnd = convertToIST(end);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (model) whereClause += ` AND MODEL = @model`;
   if (machine) whereClause += ` AND MACHINE = @machine`;
@@ -584,12 +581,9 @@ export const getModelWiseStats = tryCatch(async (req, res) => {
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (machine) {
     whereClause += ` AND MACHINE = @machine`;
@@ -659,12 +653,9 @@ export const getMachineWiseStats = tryCatch(async (req, res) => {
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (model) {
     whereClause += ` AND MODEL = @model`;
@@ -730,12 +721,9 @@ export const getDailyTrend = tryCatch(async (req, res) => {
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (model) whereClause += ` AND MODEL = @model`;
   if (machine) whereClause += ` AND MACHINE = @machine`;
@@ -750,7 +738,7 @@ export const getDailyTrend = tryCatch(async (req, res) => {
     FROM ${TABLE_NAME}
     ${whereClause}
     GROUP BY DATE
-    ORDER BY DATE
+    ORDER BY TRY_CONVERT(date, DATE, 105)
   `;
 
   const pool = await new sql.ConnectionPool(dbConfig1).connect();
@@ -798,12 +786,9 @@ export const getHourlyTrend = tryCatch(async (req, res) => {
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (model) whereClause += ` AND MODEL = @model`;
   if (machine) whereClause += ` AND MACHINE = @machine`;
@@ -874,12 +859,9 @@ export const getFailedRecords = tryCatch(async (req, res) => {
   const istEnd = convertToIST(endDate);
   const offset = (parseInt(page) - 1) * parseInt(limit);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate
     AND PERFORMANCE = 'FAIL'`;
 
   if (model) whereClause += ` AND MODEL = @model`;
@@ -971,12 +953,9 @@ export const getRefrigerantWiseStats = tryCatch(async (req, res) => {
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (machine) {
     whereClause += ` AND MACHINE = @machine`;
@@ -1042,12 +1021,9 @@ export const getGasWeightAnalysis = tryCatch(async (req, res) => {
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
-  let whereClause = `WHERE 
-    (
-      TRY_CONVERT(datetime, DATE, 106) BETWEEN @startDate AND @endDate
-      OR TRY_CONVERT(datetime, DATE, 105) BETWEEN @startDate AND @endDate
-      OR TRY_CAST(DATE AS datetime) BETWEEN @startDate AND @endDate
-    )`;
+  let whereClause = `WHERE
+    TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) >= @startDate
+    AND TRY_CONVERT(datetime, DATE + ' ' + TIME, 105) < @endDate`;
 
   if (model) whereClause += ` AND MODEL = @model`;
   if (machine) whereClause += ` AND MACHINE = @machine`;

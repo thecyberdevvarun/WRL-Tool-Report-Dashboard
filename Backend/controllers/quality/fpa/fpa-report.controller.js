@@ -148,8 +148,9 @@ WITH ShiftedData AS (
                 THEN DATEADD(DAY, -1, CAST(Date AS DATE))
             ELSE CAST(Date AS DATE)
         END AS ShiftDate,
-        FORMAT(Date, 'yyyy-MM')    AS MonthKey,
-        DATENAME(MONTH, Date)      AS MonthName,
+        -- month of the production day, so monthly = sum of daily
+        FORMAT(DATEADD(HOUR, -8, Date), 'yyyy-MM') AS MonthKey,
+        DATENAME(MONTH, DATEADD(HOUR, -8, Date))   AS MonthName,
         Category,
         FGSRNo
     FROM FPAReport
@@ -217,7 +218,7 @@ WITH ShiftedData AS (
                 THEN DATEADD(DAY, -1, CAST(Date AS DATE))
             ELSE CAST(Date AS DATE)
         END AS ShiftDate,
-        YEAR(Date) AS Year,
+        YEAR(DATEADD(HOUR, -8, Date)) AS Year,
         Category,
         FGSRNo
     FROM FPAReport

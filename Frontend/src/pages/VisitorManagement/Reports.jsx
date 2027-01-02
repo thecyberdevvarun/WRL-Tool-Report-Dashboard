@@ -8,6 +8,7 @@ import { baseURL } from "../../assets/assets";
 import Loader from "../../components/ui/Loader";
 import { formatISODateString } from "../../utils/dateUtils";
 import ProfilePanel from "../../components/visitor/ProfilePanel.jsx";
+import { productionDayStart, productionMonthStart } from "../../utils/dateUtils";
 
 const QUICK_FILTERS = [
   { key: "yday", label: "Yesterday" },
@@ -59,7 +60,7 @@ const Reports = () => {
   const fetchYdayVisitorData = () => {
     const now = new Date();
     const today8AM = new Date(now);
-    today8AM.setHours(8, 0, 0, 0);
+    today8AM.setTime(productionDayStart().getTime());
     const yesterday8AM = new Date(today8AM);
     yesterday8AM.setDate(today8AM.getDate() - 1);
     setCompanyFilter("all");
@@ -71,7 +72,7 @@ const Reports = () => {
   const fetchTdayVisitorData = () => {
     const now = new Date();
     const today8AM = new Date(now);
-    today8AM.setHours(8, 0, 0, 0);
+    today8AM.setTime(productionDayStart().getTime());
     setCompanyFilter("all");
     setStartTime(formatDate(today8AM));
     setEndTime(formatDate(now));
@@ -80,7 +81,7 @@ const Reports = () => {
 
   const fetchMTDVisitorData = () => {
     const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+    const startOfMonth = productionMonthStart();
     setCompanyFilter("all");
     setStartTime(formatDate(startOfMonth));
     setEndTime(formatDate(now));

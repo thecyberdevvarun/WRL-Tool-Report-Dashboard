@@ -13,6 +13,7 @@ import {
   X,
   AlertTriangle,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../../utils/dateUtils";
 
 const Spinner = ({ cls = "w-4 h-4" }) => (
   <Loader2 className={`animate-spin ${cls}`} />
@@ -56,7 +57,7 @@ const CHECKS = [
 const FreezerNFCReport = () => {
   const now = new Date();
   const [startTime, setStartTime] = useState(
-    fmt(new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0)),
+    fmt(productionMonthStart()),
   );
   const [endTime, setEndTime] = useState(fmt(now));
   const [loading, setLoading] = useState(false);
@@ -102,7 +103,7 @@ const FreezerNFCReport = () => {
   };
   const today8AM = () => {
     const d = new Date();
-    d.setHours(8, 0, 0, 0);
+    d.setTime(productionDayStart().getTime());
     return d;
   };
   const fetchYesterday = () => {
@@ -114,7 +115,7 @@ const FreezerNFCReport = () => {
   const fetchToday = () => quickFetch("today", today8AM(), new Date());
   const fetchMTD = () => {
     const n = new Date();
-    quickFetch("mtd", new Date(n.getFullYear(), n.getMonth(), 1, 8, 0, 0), n);
+    quickFetch("mtd", productionMonthStart(), n);
   };
 
   const filtered = useMemo(() => {

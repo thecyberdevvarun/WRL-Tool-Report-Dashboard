@@ -138,7 +138,7 @@ export const login = tryCatch(async (req, res) => {
       throw new AppError("Account not activated. Contact admin.", 403);
     }
 
-    if (Locked === 1) {
+    if (Locked) {
       auditLoginFailure(req, empcod, "Account is locked");
       throw new AppError("Account is locked", 403);
     }
@@ -305,7 +305,7 @@ export const changePassword = tryCatch(async (req, res) => {
     }
 
     if (!passwordMatches) {
-      throw new AppError("Current password is incorrect", 401);
+      throw new AppError("Current password is incorrect", 400);
     }
 
     const newPasswordHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);

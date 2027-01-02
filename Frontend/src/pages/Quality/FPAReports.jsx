@@ -59,6 +59,7 @@ import {
   BarChart2,
   LineChart,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../utils/dateUtils";
 
 ChartJS.register(
   CategoryScale,
@@ -1415,7 +1416,7 @@ const FPAReports = () => {
   const handleYesterday = () => {
     const now = new Date();
     const t8 = new Date(now);
-    t8.setHours(8, 0, 0, 0);
+    t8.setTime(productionDayStart().getTime());
     const y8 = new Date(t8);
     y8.setDate(t8.getDate() - 1);
     const params = { startDate: formatDate(y8), endDate: formatDate(t8) };
@@ -1426,7 +1427,7 @@ const FPAReports = () => {
   const handleToday = () => {
     const now = new Date();
     const t8 = new Date(now);
-    t8.setHours(8, 0, 0, 0);
+    t8.setTime(productionDayStart().getTime());
     const params = { startDate: formatDate(t8), endDate: formatDate(now) };
     if (selectedModelVariant?.label) params.model = selectedModelVariant.label;
     runQuery("fpaReport", params);
@@ -1438,7 +1439,7 @@ const FPAReports = () => {
       return;
     }
     const now = new Date();
-    const s = new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0);
+    const s = productionMonthStart();
     const params = { startDate: formatDate(s), endDate: formatDate(now) };
     if (reportType === "fpaReport" && selectedModelVariant?.label)
       params.model = selectedModelVariant.label;

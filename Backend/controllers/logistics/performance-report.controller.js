@@ -27,7 +27,7 @@ export const getDispatchVehicleUPH = tryCatch(async (req, res) => {
 ProductionDetails AS (
     SELECT 
         us.session_ID,
-        MIN(DATEPART(HOUR, dm.AddedOn)) AS TIMEHOUR  
+        DATEPART(HOUR, MIN(dm.AddedOn)) AS TIMEHOUR  
     FROM DispatchMaster dm
     INNER JOIN UniqueSessions us ON dm.session_ID = us.session_ID
     GROUP BY us.session_ID

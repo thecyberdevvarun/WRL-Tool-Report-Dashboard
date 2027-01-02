@@ -3,6 +3,7 @@ import { dbConfig1 } from "../../../config/db.config.js";
 import { tryCatch } from "../../../utils/try-catch.js";
 import { AppError } from "../../../utils/app-error.js";
 import { convertToIST } from "../../../utils/convert-to-ist.js";
+import { getProductionDay } from "../../../utils/production-day.js";
 
 export const getLptAssetDetails = tryCatch(async (req, res) => {
   const { AssemblySerial } = req.query;
@@ -155,27 +156,7 @@ export const addLptDefect = tryCatch(async (req, res) => {
 });
 
 export const getLptDefectReport = tryCatch(async (req, res) => {
-  const now = new Date();
-
-  // Set start date: today at 08:00:00
-  const startDate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    8,
-    0,
-    0,
-  );
-
-  // Set end date: tomorrow at 20:00:00
-  const endDate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-    20,
-    0,
-    0,
-  );
+  const { start: startDate, end: endDate } = getProductionDay();
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 
@@ -209,27 +190,7 @@ export const getLptDefectReport = tryCatch(async (req, res) => {
 });
 
 export const getLptDefectCount = tryCatch(async (req, res) => {
-  const now = new Date();
-
-  // Set start date: today at 08:00:00
-  const startDate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    8,
-    0,
-    0,
-  );
-
-  // Set end date: tomorrow at 20:00:00
-  const endDate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-    20,
-    0,
-    0,
-  );
+  const { start: startDate, end: endDate } = getProductionDay();
   const istStart = convertToIST(startDate);
   const istEnd = convertToIST(endDate);
 

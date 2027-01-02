@@ -42,6 +42,7 @@ import {
   FileText,
   FileSpreadsheet,
 } from "lucide-react";
+import { productionDayStart, productionMonthStart } from "../../utils/dateUtils";
 
 // ── Category Mappings ──────────────────────────────────────────────────────────
 export const CATEGORY_MAPPINGS = {
@@ -1708,7 +1709,7 @@ const ReworkReport = () => {
   const fetchYesterdayData = useCallback(() => {
     const now = new Date();
     const t8 = new Date(now);
-    t8.setHours(8, 0, 0, 0);
+    t8.setTime(productionDayStart().getTime());
     const y8 = new Date(t8);
     y8.setDate(t8.getDate() - 1);
     fetchQuickData(fmtDate(y8), fmtDate(t8), "yesterday");
@@ -1717,14 +1718,14 @@ const ReworkReport = () => {
   const fetchTodayData = useCallback(() => {
     const now = new Date();
     const t8 = new Date(now);
-    t8.setHours(8, 0, 0, 0);
+    t8.setTime(productionDayStart().getTime());
     fetchQuickData(fmtDate(t8), fmtDate(new Date()), "today");
   }, [fetchQuickData]);
 
   const fetchMTDData = useCallback(() => {
     const now = new Date();
     fetchQuickData(
-      fmtDate(new Date(now.getFullYear(), now.getMonth(), 1, 8, 0, 0)),
+      fmtDate(productionMonthStart()),
       fmtDate(now),
       "mtd",
     );
