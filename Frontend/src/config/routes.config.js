@@ -207,6 +207,9 @@ const MobilePassDashboard = lazy(
 const RegisterMobilePass = lazy(
   () => import("../pages/Hr/MobilePass/RegisterMobilePass"),
 );
+const VerifyMobilePass = lazy(
+  () => import("../pages/Hr/MobilePass/VerifyMobilePass"),
+);
 const Gatepassrequest = lazy(
   () => import("../pages/Hr/GatePass/Gatepassrequest"),
 );
@@ -943,6 +946,12 @@ export const ROUTE_CONFIG = [
         path: "/employee/mobilepass/register",
         label: "Register Mobile Pass",
         component: RegisterMobilePass,
+        group: "mobilepass",
+      },
+      {
+        path: "/employee/mobilepass/verify",
+        label: "Verify Mobile Pass",
+        component: VerifyMobilePass,
         group: "mobilepass",
       },
 

@@ -7,10 +7,12 @@ import {
   registerMobilePass,
   getMobilePassById,
   revokeMobilePass,
+  verifyMobilePass,
 } from "../../controllers/hr/mobile-pass.controller.js";
 
 const router = express.Router();
 
+router.get("/verify/:code", authenticate, verifyMobilePass);
 router.get("/search-user", authenticate, searchMobilePassUser);
 router.get("/list", authenticate, listMobilePasses);
 router.post("/register", authenticate, registerMobilePass);

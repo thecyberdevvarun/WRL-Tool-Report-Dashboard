@@ -5,125 +5,79 @@ import { dbConfig3, dbConfig4 } from "../../config/db.config.js";
 import { tryCatch } from "../../utils/try-catch.js";
 import { AppError } from "../../utils/app-error.js";
 
-// Mobile Pass records: DB_NAME3
-const getPool = async () => {
-  if (global.pool3) return global.pool3;
-  return new sql.ConnectionPool(dbConfig3).connect();
-};
-
-// Existing CLMS user directory: DB_NAME4
-const getUserPool = async () => {
-  if (global.pool4) return global.pool4;
-  return new sql.ConnectionPool(dbConfig4).connect();
-};
+const getPool = async () =>
+  global.pool3 || new sql.ConnectionPool(dbConfig3).connect();
+const getUserPool = async () =>
+  global.pool4 || new sql.ConnectionPool(dbConfig4).connect();
 
 const getLoggedInUser = (user) => user?.name || "System";
 
 const generatePassCode = () => {
-  const year = new Date().getFullYear();
   const unique = randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
+  return `MP-${new Date().getFullYear()}-${unique}`;
+};
 
-  return `MP-${year}-${unique}`;
+const parseId = (value) => {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AppError("Invalid Mobile Pass ID.", 400);
+  }
+  return id;
 };
 
 const PASS_COLUMNS = `
-  Id AS id,
-  UserCode AS userCode,
-  UserName AS userName,
-  DeptName AS deptName,
-  SubDeptName AS subDeptName,
-  Category AS category,
-  Shift AS shift,
-  DeptHeadName AS deptHeadName,
-  DeptHeadConfirmedAt AS deptHeadConfirmedAt,
+  Id AS id, UserCode AS userCode, UserName AS userName,
+  DeptName AS deptName, SubDeptName AS subDeptName, Category AS category,
+  DeptHeadName AS deptHeadName, DeptHeadConfirmedAt AS deptHeadConfirmedAt,
   DeptHeadRemarks AS deptHeadRemarks,
-  MobileBrand AS mobileBrand,
-  MobileModel AS mobileModel,
-  PassCode AS passCode,
-  BarcodeValue AS barcodeValue,
+  PassCode AS passCode, BarcodeValue AS barcodeValue,
   CASE
-    WHEN Status = 'Active'
-      AND ValidTo IS NOT NULL
-      AND ValidTo < CAST(GETDATE() AS DATE)
-    THEN 'Expired'
+    WHEN Status = 'Active' AND ValidTo < CAST(GETDATE() AS DATE) THEN 'Expired'
     ELSE Status
   END AS status,
-  ValidFrom AS validFrom,
-  ValidTo AS validTo,
-  RegisteredBy AS registeredBy,
-  CreatedAt AS createdAt,
-  RevokedBy AS revokedBy,
-  RevokedAt AS revokedAt,
-  RevokeReason AS revokeReason,
-  UpdatedAt AS updatedAt
+  ValidFrom AS validFrom, ValidTo AS validTo,
+  RegisteredBy AS registeredBy, CreatedAt AS createdAt,
+  RevokedBy AS revokedBy, RevokedAt AS revokedAt,
+  RevokeReason AS revokeReason, UpdatedAt AS updatedAt
 `;
 
-// -----------------------------------------------------------------------------
 // GET /mobile-pass/search-user?q=
-// Search existing CLMS users and return their current department information.
-// -----------------------------------------------------------------------------
-
 export const searchMobilePassUser = tryCatch(async (req, res) => {
   const q = (req.query.q || "").trim();
-
-  if (q.length < 2) {
-    return res.json({ success: true, data: [] });
-  }
+  if (q.length < 2) return res.json({ success: true, data: [] });
 
   const pool = await getUserPool();
-
   const result = await pool.request().input("q", sql.NVarChar(100), `${q}%`)
     .query(`
       SELECT TOP 20
-        n.IDCardNo AS userCode,
-        n.Name AS userName,
-        n.Phone1 AS contactNo,
-        bu.Name AS deptName,
-        d.Name AS subDeptName
+        n.IDCardNo AS userCode, n.Name AS userName, n.Phone1 AS contactNo,
+        bu.Name AS deptName, d.Name AS subDeptName
       FROM Name AS n
-      LEFT JOIN BadgeDetail AS bd
-        ON bd.NameCode = n.Code
-      LEFT JOIN BusinessUnit AS bu
-        ON bu.Code = bd.BusinessUnit
-      LEFT JOIN Division AS d
-        ON d.Code = bd.Division
-      WHERE
-        n.IDCardNo LIKE @q
-        OR n.Name LIKE @q
+      LEFT JOIN BadgeDetail AS bd ON bd.NameCode = n.Code
+      LEFT JOIN BusinessUnit AS bu ON bu.Code = bd.BusinessUnit
+      LEFT JOIN Division AS d ON d.Code = bd.Division
+      WHERE n.IDCardNo LIKE @q OR n.Name LIKE @q
       ORDER BY bd.ValidFromDate DESC, n.IDCardNo
     `);
 
-  res.json({
-    success: true,
-    data: result.recordset,
-  });
+  res.json({ success: true, data: result.recordset });
 });
 
-// -----------------------------------------------------------------------------
 // GET /mobile-pass/list
-// Dashboard list with optional search and status filter.
-// -----------------------------------------------------------------------------
-
 export const listMobilePasses = tryCatch(async (req, res) => {
   const q = (req.query.q || "").trim();
   const status = (req.query.status || "All").trim();
 
-  const allowedStatuses = ["All", "Active", "Revoked", "Expired"];
-
-  if (!allowedStatuses.includes(status)) {
+  if (!["All", "Active", "Revoked", "Expired"].includes(status)) {
     throw new AppError("Invalid Mobile Pass status.", 400);
   }
 
   const pool = await getPool();
 
-  // Update expired passes in the same table.
   await pool.request().query(`
     UPDATE dbo.gatepass
-    SET Status = 'Expired',
-        UpdatedAt = GETDATE()
-    WHERE Status = 'Active'
-      AND ValidTo IS NOT NULL
-      AND ValidTo < CAST(GETDATE() AS DATE)
+    SET Status = 'Expired', UpdatedAt = GETDATE()
+    WHERE Status = 'Active' AND ValidTo < CAST(GETDATE() AS DATE)
   `);
 
   const result = await pool
@@ -132,29 +86,16 @@ export const listMobilePasses = tryCatch(async (req, res) => {
     .input("status", sql.NVarChar(20), status).query(`
       SELECT ${PASS_COLUMNS}
       FROM dbo.gatepass
-      WHERE
-        (
-          @q = '%%'
-          OR UserCode LIKE @q
-          OR UserName LIKE @q
-          OR PassCode LIKE @q
-          OR DeptName LIKE @q
-        )
+      WHERE (@q = '%%' OR UserCode LIKE @q OR UserName LIKE @q
+             OR PassCode LIKE @q OR DeptName LIKE @q)
         AND (@status = 'All' OR Status = @status)
       ORDER BY CreatedAt DESC
     `);
 
-  res.json({
-    success: true,
-    data: result.recordset,
-  });
+  res.json({ success: true, data: result.recordset });
 });
 
-// -----------------------------------------------------------------------------
 // POST /mobile-pass/register
-// EHS registers one user and one mobile phone.
-// -----------------------------------------------------------------------------
-
 export const registerMobilePass = tryCatch(async (req, res) => {
   const {
     userCode,
@@ -162,12 +103,9 @@ export const registerMobilePass = tryCatch(async (req, res) => {
     deptName,
     subDeptName,
     category,
-    shift,
     deptHeadName,
     deptHeadConfirmedAt,
     deptHeadRemarks,
-    mobileBrand,
-    mobileModel,
     validFrom,
     validTo,
   } = req.body;
@@ -197,7 +135,6 @@ export const registerMobilePass = tryCatch(async (req, res) => {
   if (endDate && Number.isNaN(Date.parse(endDate))) {
     throw new AppError("Invalid pass expiry date.", 400);
   }
-
   if (endDate && endDate < startDate) {
     throw new AppError(
       "Expiry date cannot be before the valid-from date.",
@@ -207,38 +144,27 @@ export const registerMobilePass = tryCatch(async (req, res) => {
 
   const pool = await getPool();
   const transaction = new sql.Transaction(pool);
-
   const passCode = generatePassCode();
-  const barcodeValue = passCode;
+  const code = userCode.trim();
 
   await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
 
   try {
-    // First expire any old active pass for this user.
-    await new sql.Request(transaction).input(
-      "userCode",
-      sql.NVarChar(50),
-      userCode.trim(),
-    ).query(`
+    await new sql.Request(transaction).input("userCode", sql.NVarChar(50), code)
+      .query(`
         UPDATE dbo.gatepass
-        SET Status = 'Expired',
-            UpdatedAt = GETDATE()
-        WHERE UserCode = @userCode
-          AND Status = 'Active'
-          AND ValidTo IS NOT NULL
+        SET Status = 'Expired', UpdatedAt = GETDATE()
+        WHERE UserCode = @userCode AND Status = 'Active'
           AND ValidTo < CAST(GETDATE() AS DATE)
       `);
 
-    // Do not allow two active passes for one user.
     const existing = await new sql.Request(transaction).input(
       "userCode",
       sql.NVarChar(50),
-      userCode.trim(),
+      code,
     ).query(`
-        SELECT TOP 1 Id
-        FROM dbo.gatepass WITH (UPDLOCK, HOLDLOCK)
-        WHERE UserCode = @userCode
-          AND Status = 'Active'
+        SELECT TOP 1 Id FROM dbo.gatepass WITH (UPDLOCK, HOLDLOCK)
+        WHERE UserCode = @userCode AND Status = 'Active'
       `);
 
     if (existing.recordset.length) {
@@ -246,12 +172,11 @@ export const registerMobilePass = tryCatch(async (req, res) => {
     }
 
     const result = await new sql.Request(transaction)
-      .input("userCode", sql.NVarChar(50), userCode.trim())
+      .input("userCode", sql.NVarChar(50), code)
       .input("userName", sql.NVarChar(200), userName.trim())
       .input("deptName", sql.NVarChar(200), deptName.trim())
       .input("subDeptName", sql.NVarChar(200), subDeptName?.trim() || null)
       .input("category", sql.NVarChar(100), category?.trim() || null)
-      .input("shift", sql.NVarChar(50), shift?.trim() || null)
       .input("deptHeadName", sql.NVarChar(200), deptHeadName.trim())
       .input(
         "deptHeadConfirmedAt",
@@ -263,62 +188,26 @@ export const registerMobilePass = tryCatch(async (req, res) => {
         sql.NVarChar(500),
         deptHeadRemarks?.trim() || null,
       )
-      .input("mobileBrand", sql.NVarChar(100), mobileBrand?.trim() || null)
-      .input("mobileModel", sql.NVarChar(150), mobileModel?.trim() || null)
       .input("passCode", sql.NVarChar(50), passCode)
-      .input("barcodeValue", sql.NVarChar(100), barcodeValue)
       .input("validFrom", sql.Date, startDate)
       .input("validTo", sql.Date, endDate)
       .input("registeredBy", sql.NVarChar(200), getLoggedInUser(req.user))
       .query(`
         INSERT INTO dbo.gatepass (
-          UserCode,
-          UserName,
-          DeptName,
-          SubDeptName,
-          Category,
-          Shift,
-          DeptHeadName,
-          DeptHeadConfirmedAt,
-          DeptHeadRemarks,
-          MobileBrand,
-          MobileModel,
-          PassCode,
-          BarcodeValue,
-          Status,
-          ValidFrom,
-          ValidTo,
-          RegisteredBy
+          UserCode, UserName, DeptName, SubDeptName, Category,
+          DeptHeadName, DeptHeadConfirmedAt, DeptHeadRemarks,
+          PassCode, BarcodeValue, Status, ValidFrom, ValidTo, RegisteredBy
         )
         OUTPUT
-          INSERTED.Id AS id,
-          INSERTED.UserCode AS userCode,
-          INSERTED.UserName AS userName,
-          INSERTED.DeptName AS deptName,
-          INSERTED.PassCode AS passCode,
-          INSERTED.BarcodeValue AS barcodeValue,
-          INSERTED.Status AS status,
-          INSERTED.ValidFrom AS validFrom,
-          INSERTED.ValidTo AS validTo,
-          INSERTED.CreatedAt AS createdAt
+          INSERTED.Id AS id, INSERTED.UserCode AS userCode,
+          INSERTED.UserName AS userName, INSERTED.DeptName AS deptName,
+          INSERTED.PassCode AS passCode, INSERTED.BarcodeValue AS barcodeValue,
+          INSERTED.Status AS status, INSERTED.ValidFrom AS validFrom,
+          INSERTED.ValidTo AS validTo, INSERTED.CreatedAt AS createdAt
         VALUES (
-          @userCode,
-          @userName,
-          @deptName,
-          @subDeptName,
-          @category,
-          @shift,
-          @deptHeadName,
-          @deptHeadConfirmedAt,
-          @deptHeadRemarks,
-          @mobileBrand,
-          @mobileModel,
-          @passCode,
-          @barcodeValue,
-          'Active',
-          @validFrom,
-          @validTo,
-          @registeredBy
+          @userCode, @userName, @deptName, @subDeptName, @category,
+          @deptHeadName, @deptHeadConfirmedAt, @deptHeadRemarks,
+          @passCode, @passCode, 'Active', @validFrom, @validTo, @registeredBy
         )
       `);
 
@@ -335,79 +224,71 @@ export const registerMobilePass = tryCatch(async (req, res) => {
   }
 });
 
-// -----------------------------------------------------------------------------
-// GET /mobile-pass/:id
-// Get pass details, including the original barcode value for reprinting.
-// -----------------------------------------------------------------------------
-
-export const getMobilePassById = tryCatch(async (req, res) => {
-  const id = Number(req.params.id);
-
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError("Invalid Mobile Pass ID.", 400);
-  }
-
+// GET /mobile-pass/verify/:code  (login required)
+export const verifyMobilePass = tryCatch(async (req, res) => {
   const pool = await getPool();
-
-  const result = await pool.request().input("id", sql.Int, id).query(`
-      SELECT ${PASS_COLUMNS}
+  const result = await pool
+    .request()
+    .input("passCode", sql.NVarChar(50), req.params.code).query(`
+      SELECT
+        UserCode AS userCode, UserName AS userName, DeptName AS deptName,
+        CreatedAt AS createdAt,
+        ValidFrom AS validFrom, ValidTo AS validTo,
+        CASE
+          WHEN Status <> 'Active' THEN Status
+          WHEN ValidTo < CAST(GETDATE() AS DATE) THEN 'Expired'
+          WHEN ValidFrom > CAST(GETDATE() AS DATE) THEN 'Not yet valid'
+          ELSE 'Active'
+        END AS status
       FROM dbo.gatepass
-      WHERE Id = @id
+      WHERE PassCode = @passCode
     `);
 
   if (!result.recordset.length) {
     throw new AppError("Mobile Pass not found.", 404);
   }
 
-  res.json({
-    success: true,
-    data: result.recordset[0],
-  });
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, data: result.recordset[0] });
 });
 
-// -----------------------------------------------------------------------------
-// PUT /mobile-pass/:id/revoke
-// Revoke pass without deleting the record.
-// -----------------------------------------------------------------------------
-
-export const revokeMobilePass = tryCatch(async (req, res) => {
-  const id = Number(req.params.id);
-  const reason = req.body.reason?.trim();
-
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError("Invalid Mobile Pass ID.", 400);
-  }
-
-  if (!reason) {
-    throw new AppError("Revocation reason is required.", 400);
-  }
-
+// GET /mobile-pass/:id
+export const getMobilePassById = tryCatch(async (req, res) => {
+  const id = parseId(req.params.id);
   const pool = await getPool();
 
+  const result = await pool.request().input("id", sql.Int, id).query(`
+    SELECT ${PASS_COLUMNS} FROM dbo.gatepass WHERE Id = @id
+  `);
+
+  if (!result.recordset.length) {
+    throw new AppError("Mobile Pass not found.", 404);
+  }
+
+  res.json({ success: true, data: result.recordset[0] });
+});
+
+// PUT /mobile-pass/:id/revoke
+export const revokeMobilePass = tryCatch(async (req, res) => {
+  const id = parseId(req.params.id);
+  const reason = req.body.reason?.trim();
+  if (!reason) throw new AppError("Revocation reason is required.", 400);
+
+  const pool = await getPool();
   const result = await pool
     .request()
     .input("id", sql.Int, id)
     .input("revokedBy", sql.NVarChar(200), getLoggedInUser(req.user))
     .input("reason", sql.NVarChar(500), reason).query(`
       UPDATE dbo.gatepass
-      SET
-        Status = 'Revoked',
-        RevokedBy = @revokedBy,
-        RevokedAt = GETDATE(),
-        RevokeReason = @reason,
-        UpdatedAt = GETDATE()
+      SET Status = 'Revoked', RevokedBy = @revokedBy, RevokedAt = GETDATE(),
+          RevokeReason = @reason, UpdatedAt = GETDATE()
       OUTPUT
-        INSERTED.Id AS id,
-        INSERTED.UserCode AS userCode,
-        INSERTED.UserName AS userName,
-        INSERTED.PassCode AS passCode,
-        INSERTED.BarcodeValue AS barcodeValue,
-        INSERTED.Status AS status,
-        INSERTED.RevokedBy AS revokedBy,
-        INSERTED.RevokedAt AS revokedAt,
-        INSERTED.RevokeReason AS revokeReason
-      WHERE Id = @id
-        AND Status = 'Active'
+        INSERTED.Id AS id, INSERTED.UserCode AS userCode,
+        INSERTED.UserName AS userName, INSERTED.PassCode AS passCode,
+        INSERTED.Status AS status, INSERTED.RevokedBy AS revokedBy,
+        INSERTED.RevokedAt AS revokedAt, INSERTED.RevokeReason AS revokeReason
+      WHERE Id = @id AND Status = 'Active'
     `);
 
   if (!result.recordset.length) {
