@@ -51,11 +51,14 @@ export const searchMobilePassUser = tryCatch(async (req, res) => {
     .query(`
       SELECT TOP 20
         n.IDCardNo AS userCode, n.Name AS userName, n.Phone1 AS contactNo,
-        bu.Name AS deptName, d.Name AS subDeptName
+        bu.Name AS deptName, d.Name AS subDeptName,
+        LTRIM(RTRIM(nw.Name)) AS category
       FROM Name AS n
       LEFT JOIN BadgeDetail AS bd ON bd.NameCode = n.Code
       LEFT JOIN BusinessUnit AS bu ON bu.Code = bd.BusinessUnit
       LEFT JOIN Division AS d ON d.Code = bd.Division
+      -- Code 0 is CLMS's "Not Defined"
+      LEFT JOIN NATUREOFWORK AS nw ON nw.Code = bd.NatureOfWork AND nw.Code <> 0
       WHERE n.IDCardNo LIKE @q OR n.Name LIKE @q
       ORDER BY bd.ValidFromDate DESC, n.IDCardNo
     `);
