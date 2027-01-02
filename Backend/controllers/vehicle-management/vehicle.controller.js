@@ -111,13 +111,15 @@ export const getEntries = tryCatch(async (req, res) => {
           .then((r) => r.recordset)
       : fetchRows(pool, table, from, to),
   );
-  res.status(200).json({
-    success: true,
-    message: "Entries fetched",
-    fields,
-    autoSr: !!autoSr,
-    data,
-  });
+  res
+    .status(200)
+    .json({
+      success: true,
+      message: "Entries fetched",
+      fields,
+      autoSr: !!autoSr,
+      data,
+    });
 });
 
 export const saveEntry = tryCatch(async (req, res) => {
@@ -152,11 +154,12 @@ export const saveEntry = tryCatch(async (req, res) => {
       ...stamps.map((s) => `CASE WHEN @${s}Weight IS NOT NULL THEN ${NOW} END`),
     ];
     if (autoSr) {
-      // Sr No keeps increasing forever (never restarts): next number after the highest one
+      // Sr No counts 1, 2, 3... through the month and starts again at 1 on the 1st of the next month
+      const at = `COALESCE(@InTime, ${NOW})`;
+      const monthStart = `DATEFROMPARTS(YEAR(${at}), MONTH(${at}), 1)`;
       cols.push("SrNo");
-      vals.push(
-        `(SELECT COALESCE(MAX(SrNo), 0) + 1 FROM ${table} WITH (UPDLOCK, HOLDLOCK))`,
-      );
+      vals.push(`(SELECT COALESCE(MAX(SrNo), 0) + 1 FROM ${table} WITH (UPDLOCK, HOLDLOCK)
+        WHERE InTime >= ${monthStart} AND InTime < DATEADD(MONTH, 1, ${monthStart}))`);
     }
     return request.query(
       `INSERT INTO ${table} (${cols}) OUTPUT inserted.Id, inserted.InTime VALUES (${vals})`,
@@ -331,14 +334,16 @@ export const getHistory = tryCatch(async (req, res) => {
         ${historyWhere(req.params.type, req.query.shift)}
         ORDER BY InTime DESC, Id DESC OFFSET @offset ROWS FETCH NEXT 50 ROWS ONLY`),
   );
-  res.status(200).json({
-    success: true,
-    message: "History fetched",
-    fields,
-    autoSr: !!autoSr,
-    total: recordset[0]?.Total ?? 0,
-    data: recordset,
-  });
+  res
+    .status(200)
+    .json({
+      success: true,
+      message: "History fetched",
+      fields,
+      autoSr: !!autoSr,
+      total: recordset[0]?.Total ?? 0,
+      data: recordset,
+    });
 });
 
 // Dashboard totals for a date range: daily trend, arrivals by hour, top parties

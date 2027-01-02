@@ -283,7 +283,6 @@ export default function RegisterMobilePass() {
     deptHeadRemarks: "",
     mobileBrand: "",
     mobileModel: "",
-    mobileLast4: "",
     validFrom: today(),
     validTo: "",
   });
@@ -303,7 +302,6 @@ export default function RegisterMobilePass() {
       deptHeadRemarks: "",
       mobileBrand: "",
       mobileModel: "",
-      mobileLast4: "",
       validFrom: today(),
       validTo: "",
     });
@@ -324,10 +322,7 @@ export default function RegisterMobilePass() {
       !form.validTo
     )
       return toast.error("Please complete all required fields");
-    if (form.mobileLast4 && !/^\d{4}$/.test(form.mobileLast4))
-      return toast.error(
-        "Mobile last 4 digits must contain exactly four numbers",
-      );
+
     if (form.validTo < form.validFrom)
       return toast.error("Valid To cannot be earlier than Valid From");
     setSaving(true);
@@ -344,7 +339,6 @@ export default function RegisterMobilePass() {
         deptHeadRemarks: form.deptHeadRemarks.trim(),
         mobileBrand: form.mobileBrand.trim(),
         mobileModel: form.mobileModel.trim(),
-        mobileLast4: form.mobileLast4.trim(),
         validFrom: form.validFrom,
         validTo: form.validTo,
       };
@@ -556,24 +550,6 @@ export default function RegisterMobilePass() {
                 value={form.mobileModel}
                 onChange={(e) => set("mobileModel", e.target.value)}
                 placeholder="Enter device model"
-                className={INPUT}
-              />
-            </Field>
-            <Field
-              label="Mobile Number — Last 4 Digits"
-              hint="Optional. Do not enter the complete mobile number."
-            >
-              <input
-                inputMode="numeric"
-                maxLength={4}
-                value={form.mobileLast4}
-                onChange={(e) =>
-                  set(
-                    "mobileLast4",
-                    e.target.value.replace(/\D/g, "").slice(0, 4),
-                  )
-                }
-                placeholder="0000"
                 className={INPUT}
               />
             </Field>
